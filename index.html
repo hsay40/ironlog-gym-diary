@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>IronLog — Personal Gym Training Diary</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark">I</div>
+        <div>
+          <div class="brand-kicker">Single-User · Local Diary</div>
+          <div class="brand-title" id="headerTitle">IronLog</div>
+        </div>
+      </div>
+      <div class="row">
+        <select id="globalLangSelect" class="global-lang" title="Sarvam AI Language"></select>
+        <nav class="top-nav" id="topNav">
+          <button class="nav-btn active" data-tab="home">Home</button>
+          <button class="nav-btn" data-tab="stations">Stations</button>
+          <button class="nav-btn" data-tab="workout">Workout</button>
+          <button class="nav-btn" data-tab="insights">Insights</button>
+          <button class="nav-btn" data-tab="calc">1RM Calc</button>
+          <button class="nav-btn" data-tab="data">Backup &amp; More</button>
+        </nav>
+      </div>
+    </header>
+
+    <div class="active-pill" id="activePill">
+      <div class="row">
+        <span class="active-pill-dot"></span>
+        <div>
+          <div style="font-size:13px;font-weight:700" id="activePillTitle">Workout in Progress</div>
+          <div class="mono small muted" id="activePillMeta">00:00:00 · 0 sets</div>
+        </div>
+      </div>
+      <span class="badge lime">Resume →</span>
+    </div>
+
+    <!-- ==================== HOME ==================== -->
+    <section class="view active" id="view-home">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title" id="homeGreeting">Ready to train</h1>
+          <div class="section-sub">Your personal gym log — stored locally on this device. No login, no plans pushed.</div>
+        </div>
+        <div class="row">
+          <button id="homeStartBtn" class="btn-primary btn-lg">Start Workout</button>
+          <button id="homeShareBtn">Share Streak</button>
+        </div>
+      </div>
+
+      <!-- Snapchat-style Streak Hero -->
+      <div class="streak-hero broken" id="streakHero">
+        <div class="streak-top">
+          <div class="streak-left">
+            <div class="streak-orb" id="streakOrb">🔥</div>
+            <div>
+              <div class="row" style="gap:10px">
+                <div class="streak-num" id="streakNum">0</div>
+                <span class="badge flame" id="streakStatusBadge">Start</span>
+              </div>
+              <div class="streak-desc" id="streakDesc">Log a workout this week to light your flame.</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="seg" id="streakModeSeg">
+              <button data-smode="weekly" class="active">Weekly</button>
+              <button data-smode="daily">Daily</button>
+            </div>
+            <button id="freezeWeekBtn" class="btn-ice btn-sm">❄️ Freeze Week (2)</button>
+            <button id="streakBriefBtn" class="btn-sm" title="Sarvam AI spoken streak readout">🔊 Streak Brief</button>
+          </div>
+        </div>
+        <div class="ai-note" id="streakBriefBox"></div>
+        <div class="milestones-row" id="milestonesRow"></div>
+        <div class="week-scroll">
+          <div class="week-bars" id="homeWeekBars"></div>
+        </div>
+      </div>
+
+      <!-- Onboarding Checklist -->
+      <div class="card" id="onboardingCard">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Getting Started Checklist</div>
+            <div class="card-sub" id="onboardingProgress">0/3 complete</div>
+          </div>
+          <button class="btn-ghost btn-sm" id="replayIntroBtn">Replay Intro Guide</button>
+        </div>
+        <div class="checklist" id="onboardingList"></div>
+      </div>
+
+      <!-- Quick Overview Stats -->
+      <div class="grid-4" style="margin-bottom:16px">
+        <div class="stat-tile">
+          <div class="stat-label">This Week</div>
+          <div class="stat-value lime" id="ovWeek">0</div>
+          <div class="stat-sub">workouts logged</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">This Month</div>
+          <div class="stat-value" id="ovMonth">0</div>
+          <div class="stat-sub">workouts logged</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">Typical Duration</div>
+          <div class="stat-value" id="ovDuration">—</div>
+          <div class="stat-sub">average session</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">All-Time Total</div>
+          <div class="stat-value" id="ovTotal">0</div>
+          <div class="stat-sub">completed workouts</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Last Workout</div>
+            <button class="btn-ghost btn-sm" id="openRetroFromHomeBtn">+ Log Missed Workout</button>
+          </div>
+          <div id="lastWorkoutBox"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Recent History</div>
+            <button class="btn-ghost btn-sm" data-goto="insights">All Analytics →</button>
+          </div>
+          <div id="recentSessionsBox"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STATIONS ==================== -->
+    <section class="view" id="view-stations">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title">Gym Stations</h1>
+          <div class="section-sub">Create unlimited Strength or Cardio machines with optional numbers &amp; photos.</div>
+        </div>
+        <div class="row">
+          <label class="row small muted" style="cursor:pointer;gap:6px">
+            <input type="checkbox" id="showArchivedCheck" style="width:auto;min-height:auto" />
+            Show archived
+          </label>
+          <button id="newStationBtn" class="btn-primary">+ Add Station</button>
+        </div>
+      </div>
+      <div class="station-grid" id="stationGrid"></div>
+    </section>
+
+    <!-- ==================== LIVE WORKOUT ==================== -->
+    <section class="view" id="view-workout">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title">Live Workout</h1>
+          <div class="section-sub">Fast inline station logging with automatic session &amp; rest timers.</div>
+        </div>
+        <div class="row">
+          <button id="logMissedBtn">+ Log Missed Workout</button>
+        </div>
+      </div>
+
+      <div id="workoutIdleState" class="card" style="text-align:center;padding:34px 20px">
+        <div style="font-size:44px;margin-bottom:10px">🏋️</div>
+        <div style="font-size:20px;font-weight:800;margin-bottom:6px">No active workout</div>
+        <div class="muted" style="max-width:440px;margin:0 auto 18px;font-size:13.5px">
+          Tap Start Workout to begin tracking with an automatic timer and rest indicator, or log a missed session retroactively.
+        </div>
+        <div class="row" style="justify-content:center">
+          <button id="workoutStartBtn" class="btn-primary btn-lg">Start Workout</button>
+          <button id="workoutRetroBtn" class="btn-lg">Log Past Workout</button>
+        </div>
+      </div>
+
+      <div class="ai-bar" id="workoutAiBar">
+        <span class="ai-tag">Sarvam Voice Log · 105B + Saaras</span>
+        <input id="quickLogInput" placeholder='Speak or type: "Leg press 12, 3x10 at 120 kg" or "20 min treadmill, 200 cal"' />
+        <button type="button" id="quickLogMicBtn" class="btn-sm">Mic</button>
+        <button type="button" id="quickLogSendBtn" class="btn-primary btn-sm">AI Log</button>
+      </div>
+
+      <div id="workoutActiveState" style="display:none">
+        <div class="timer-bar">
+          <div>
+            <div class="stat-label" id="sessionTimerLabel">Session Timer</div>
+            <div class="timer-big" id="sessionTimer">00:00:00</div>
+          </div>
+          <div>
+            <div class="stat-label">Since Last Exercise</div>
+            <div class="rest-big" id="restTimer">—</div>
+          </div>
+          <div class="timer-controls">
+            <button id="pauseResumeBtn">Pause</button>
+            <button id="endWorkoutBtn" class="btn-primary">End Workout</button>
+            <button id="discardWorkoutBtn" class="btn-ghost btn-sm" style="color:#ff8e99">Discard</button>
+          </div>
+        </div>
+
+        <div class="grid-4" style="margin-bottom:16px">
+          <div class="stat-tile">
+            <div class="stat-label">Session Points</div>
+            <div class="stat-value lime" id="livePoints">0</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Strength / Cardio</div>
+            <div class="stat-value small" style="font-size:16px" id="liveSplit">0 / 0</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Stations Hit</div>
+            <div class="stat-value" id="liveStations">0</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Total Sets</div>
+            <div class="stat-value" id="liveSets">0</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Log at a Station</div>
+              <button class="btn-ghost btn-sm" id="quickAddStationBtn">+ New Station</button>
+            </div>
+            <div id="stationLoggers"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Logged This Session</div>
+              <div class="card-sub" id="liveEntryCount">0 entries</div>
+            </div>
+            <div class="entry-list" id="liveEntries"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== INSIGHTS & STATION STATS ==================== -->
+    <section class="view" id="view-insights">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title">Insights &amp; Statistics</h1>
+          <div class="section-sub">Track points, personal bests, heatmap consistency, and full station history.</div>
+        </div>
+        <div class="seg" id="insightsSubSeg">
+          <button data-sub="overview" class="active">Insights &amp; Analytics</button>
+          <button data-sub="station">Per-Station Stats</button>
+        </div>
+      </div>
+
+      <div id="insightsOverviewPane">
+        <div class="grid-4" style="margin-bottom:16px">
+          <div class="stat-tile">
+            <div class="stat-label">Cumulative Weight</div>
+            <div class="stat-value lime" id="inVolume">0 kg</div>
+            <div class="stat-sub">total moved</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Gym Time</div>
+            <div class="stat-value" id="inTime">0h</div>
+            <div class="stat-sub">total duration</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Avg / Week</div>
+            <div class="stat-value" id="inAvgWeek">0</div>
+            <div class="stat-sub">workouts per week</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Total Points</div>
+            <div class="stat-value flame" id="inPoints">0</div>
+            <div class="stat-sub">all sessions</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Points History Chart</div>
+              <div class="card-sub">Switch between raw total points &amp; fair same-machine normalized index (avg = 100)</div>
+            </div>
+            <div class="row">
+              <button id="analyzeInsightsBtn" class="btn-sm">✨ Analyze Progress</button>
+              <div class="seg" id="pointsModeSeg">
+                <button data-pmode="total_points" class="active">Total Points</button>
+                <button data-pmode="normalized_index">Normalized (Fair)</button>
+              </div>
+            </div>
+          </div>
+          <div class="ai-note" id="insightsAiBox" style="margin-bottom:12px;margin-top:0"></div>
+          <div class="chart-box">
+            <svg id="pointsChart" class="chart-svg"></svg>
+            <div class="chart-tooltip" id="pointsTooltip">Hover or tap any point to inspect session details.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Training Calendar Heatmap</div>
+              <div class="card-sub">Last 26 weeks at a glance — brighter cells indicate higher points</div>
+            </div>
+            <div class="card-sub" id="hmTooltip">Tap a day to view details</div>
+          </div>
+          <div class="heatmap-wrap">
+            <div class="heatmap-grid" id="heatmapGrid"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Extended Streak View (10-Week &amp; All-Time Scrollable)</div>
+              <div class="card-sub">Scroll horizontally to inspect all recorded weeks · ❄️ = Streak Freeze</div>
+            </div>
+          </div>
+          <div class="week-scroll">
+            <div class="week-bars" id="insightsWeekBars"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Personal Bests by Station</div>
+          </div>
+          <div class="table-wrap" id="pbsTableWrap"></div>
+        </div>
+      </div>
+
+      <div id="insightsStationPane" style="display:none">
+        <div class="card">
+          <div class="row-between" style="margin-bottom:14px">
+            <div style="flex:1;min-width:220px">
+              <label class="field-label">Select Station</label>
+              <select id="statsStationSelect"></select>
+            </div>
+            <div>
+              <label class="field-label">Timeframe</label>
+              <div class="seg" id="statsTfSeg">
+                <button data-tf="3m">3M</button>
+                <button data-tf="6m">6M</button>
+                <button data-tf="1y">1Y</button>
+                <button data-tf="all" class="active">All-Time</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="stationStatsBody"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 1RM CALCULATOR ==================== -->
+    <section class="view" id="view-calc">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title">1RM Calculator</h1>
+          <div class="section-sub">Standalone Epley estimator with transparent formulas &amp; training percentage table.</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Inputs</div>
+            <select id="calcPresetStation" style="width:auto;min-height:34px;font-size:12px;padding:4px 8px">
+              <option value="">Load from station...</option>
+            </select>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label">Weight (kg)</label>
+              <input id="calcWeight" type="number" step="0.5" min="0" value="80" />
+            </div>
+            <div class="field">
+              <label class="field-label">Additional Weight (kg)</label>
+              <input id="calcAddWeight" type="number" step="0.5" min="0" value="0" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label">Reps</label>
+              <input id="calcReps" type="number" min="1" max="50" value="8" />
+            </div>
+            <div class="field">
+              <label class="field-label">Sets (for Points preview)</label>
+              <input id="calcSets" type="number" min="1" max="30" value="3" />
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:8px">
+            <div class="stat-tile">
+              <div class="stat-label">Estimated 1RM</div>
+              <div class="stat-value lime" id="calcResult1rm">101.3 kg</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">Training Points</div>
+              <div class="stat-value flame" id="calcResultPts">304.0</div>
+            </div>
+          </div>
+          <div class="formula-box" style="margin-top:14px">
+            <strong>Epley 1RM:</strong> TotalWeight × (1 + Reps / 30)<br />
+            <span class="muted">If Reps == 1, 1RM = TotalWeight (Weight + Additional Weight)</span><br />
+            <strong>Strength Points:</strong> Sets × TotalWeight × (1 + Reps / 30)<br />
+            <strong>Cardio Points:</strong> Calories × (1 + AddWeight / 100) + Duration (min) × 10
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Percentage of 1RM Zones</div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>% of 1RM</th><th>Weight</th><th>Typical Rep Range</th></tr></thead>
+              <tbody id="calcZonesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== BACKUP, SETTINGS, SNAPS & OPTIONAL AI ==================== -->
+    <section class="view" id="view-data">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title">Backup, Settings &amp; Media</h1>
+          <div class="section-sub">All data stays on your device. Export/import anytime — no cloud account needed.</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><div class="card-title">Profile &amp; Preferences</div></div>
+          <div class="field">
+            <label class="field-label">Display Name / Nickname (Optional)</label>
+            <div class="row">
+              <input id="nicknameInput" placeholder="e.g., Yash" style="flex:1" />
+              <button id="saveNicknameBtn" class="btn-primary">Save</button>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label">Streak Freezes (Rest-Day Grace)</label>
+            <div class="row">
+              <input id="freezeBalanceInput" type="number" min="0" max="12" style="width:110px" />
+              <button id="saveFreezeBalanceBtn">Update</button>
+            </div>
+            <div class="small muted" style="margin-top:4px">Use a freeze from Home when resting for a week so momentum stays intact.</div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button id="settingsReplayIntroBtn">Replay Quick Intro Guide</button>
+            <button id="settingsShareBtn" class="btn-flame">Share Streak Card</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">Export &amp; Import Data</div></div>
+          <div class="small muted" style="margin-bottom:12px">
+            Download full JSON backups (stations, sessions, streaks, freezes) or flat CSV spreadsheets for Excel/Sheets.
+          </div>
+          <div class="row" style="margin-bottom:14px">
+            <a class="btn btn-primary" href="/api/export/json">Export JSON Backup</a>
+            <a class="btn" href="/api/export/csv">Export CSV Ledger</a>
+          </div>
+          <div class="field">
+            <label class="field-label">Import JSON Backup</label>
+            <input id="importFileInput" type="file" accept=".json,application/json" />
+          </div>
+          <div class="row">
+            <select id="importModeSelect" style="width:auto;flex:1">
+              <option value="merge">Merge with existing data (safe)</option>
+              <option value="replace">Replace all local data</option>
+            </select>
+            <button id="importJsonBtn">Import JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Gym Snaps (Progress Photos)</div>
+            <div class="card-sub">Stored locally in uploads/ · Share any snap as a Story Card</div>
+          </div>
+          <button id="uploadSnapBtn" class="btn-flame btn-sm">📸 Add Photo Snap</button>
+        </div>
+        <input id="snapFileInput" type="file" accept="image/*" capture="environment" hidden />
+        <div class="row" style="margin-bottom:12px">
+          <input id="snapCaptionInput" placeholder="Optional caption (leave blank to auto-caption with Sarvam Vision)..." style="flex:1" />
+          <button type="button" id="autoCaptionSnapBtn" class="btn-sm">✨ Auto-Caption</button>
+        </div>
+        <div class="snap-gallery" id="snapGallery"></div>
+      </div>
+
+      <div class="card" id="optionalAiCard">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Optional Sarvam AI Diary Assistant</div>
+            <div class="card-sub">Only reads your logged history to answer questions — zero pre-made plans pushed.</div>
+          </div>
+          <button class="btn-ghost btn-sm" id="clearAiChatBtn">Clear</button>
+        </div>
+        <div class="row" id="aiLangRow" style="margin-bottom:10px"></div>
+        <div id="aiMessages" style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px"></div>
+        <form class="row" id="aiForm">
+          <input id="aiInput" placeholder="Ask about your streak, PRs, or last workout..." style="flex:1" />
+          <button type="button" id="aiMicBtn">Mic</button>
+          <button type="submit" class="btn-primary">Ask</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <!-- One-handed Mobile Bottom Nav -->
+  <nav class="bottom-nav" id="bottomNav">
+    <button class="bnav-btn active" data-tab="home"><span class="ico">🏠</span>Home</button>
+    <button class="bnav-btn" data-tab="stations"><span class="ico">⚙️</span>Stations</button>
+    <button class="bnav-btn" data-tab="workout"><span class="ico">⏱️</span>Workout</button>
+    <button class="bnav-btn" data-tab="insights"><span class="ico">📈</span>Insights</button>
+    <button class="bnav-btn" data-tab="calc"><span class="ico">🧮</span>1RM</button>
+    <button class="bnav-btn" data-tab="data"><span class="ico">💾</span>Data</button>
+  </nav>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Quick Intro Guide Modal -->
+  <div class="modal-backdrop" id="introModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">Welcome to IronLog</div>
+        <button class="btn-ghost btn-sm" id="closeIntroBtn">Skip</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:14px;line-height:1.5">
+        <div class="stat-tile"><strong>1. Add your gym stations</strong><div class="muted small">Create Strength or Cardio machines with machine numbers and optional photos.</div></div>
+        <div class="stat-tile"><strong>2. Start a live workout</strong><div class="muted small">One tap launches your session timer and automatic rest indicator.</div></div>
+        <div class="stat-tile"><strong>3. Log sets &amp; watch your flame grow</strong><div class="muted small">Automatic Epley 1RM, Training Points, Snapchat-style weekly streaks, freezes, and per-station charts — all saved locally.</div></div>
+      </div>
+      <button id="introDoneBtn" class="btn-primary btn-block" style="margin-top:16px">Let's Go</button>
+    </div>
+  </div>
+
+  <!-- Station Create / Edit Modal -->
+  <div class="modal-backdrop" id="stationModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title" id="stationModalTitle">Add Station</div>
+        <button class="btn-ghost btn-sm" id="closeStationModalBtn">Close</button>
+      </div>
+      <form id="stationForm">
+        <input type="hidden" id="stEditId" />
+        <div class="field">
+          <label class="field-label">Station Name</label>
+          <input id="stName" placeholder="e.g., Leg Press, Bench Press, Treadmill" required />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label">Machine # (Optional)</label>
+            <input id="stNumber" placeholder="e.g., 12" />
+          </div>
+          <div class="field">
+            <label class="field-label">Tracking Mode</label>
+            <select id="stMode">
+              <option value="strength">Strength (Sets, Reps, Weight)</option>
+              <option value="cardio">Cardio (Duration, Weight, Cal)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Station Photo (Optional)</label>
+          <div class="row">
+            <input id="stPhoto" type="file" accept="image/*" style="flex:1" />
+            <button type="button" id="detectStationBtn" class="btn-sm" title="Detect machine name, #number, and mode with Sarvam Vision (Gemma 4)">✨ Auto-Detect</button>
+          </div>
+        </div>
+        <button type="submit" class="btn-primary btn-block" id="stSubmitBtn">Save Station</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Retroactive / Missed Workout Modal -->
+  <div class="modal-backdrop" id="retroModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">Log Missed Workout</div>
+        <button class="btn-ghost btn-sm" id="closeRetroModalBtn">Close</button>
+      </div>
+      <form id="retroForm">
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label">Date</label>
+            <input id="retroDate" type="date" required />
+          </div>
+          <div class="field">
+            <label class="field-label">Duration (min)</label>
+            <input id="retroDuration" type="number" min="1" value="45" required />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Note (Optional)</label>
+          <input id="retroNote" placeholder="e.g., Forgot phone in locker" />
+        </div>
+        <div class="card-head" style="margin-top:6px">
+          <div class="card-title" style="font-size:13.5px">Exercises</div>
+          <button type="button" class="btn-sm" id="retroAddRowBtn">+ Add Exercise</button>
+        </div>
+        <div id="retroRows" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px"></div>
+        <button type="submit" class="btn-primary btn-block">Save Past Workout</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- End Workout / Post-Workout Summary Modal -->
+  <div class="modal-backdrop" id="summaryModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">Workout Summary</div>
+        <button class="btn-ghost btn-sm" id="closeSummaryModalBtn">Close</button>
+      </div>
+      <div id="summaryContent"></div>
+      <div class="ai-note" id="summaryAiBox"></div>
+      <div class="row" style="margin-top:12px">
+        <button id="summaryAiRecapBtn" class="btn-sm" style="flex:1">✨ AI Recap</button>
+        <button id="summaryAiListenBtn" class="btn-sm">🔊 Listen</button>
+        <button id="summaryAiTranslateBtn" class="btn-sm">🌐 Translate</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="summaryShareBtn" class="btn-flame" style="flex:1">Share Story Card</button>
+        <button id="summaryDoneBtn" class="btn-primary" style="flex:1">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share Story Card Modal -->
+  <div class="modal-backdrop" id="shareModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">Share Streak Card</div>
+        <button class="btn-ghost btn-sm" id="closeShareModalBtn">Close</button>
+      </div>
+      <canvas id="shareCanvas" width="1080" height="1920"></canvas>
+      <div class="grid-3" style="margin-top:14px">
+        <button id="nativeShareBtn" class="btn-primary">Share</button>
+        <button id="downloadShareBtn">Download</button>
+        <button id="copyShareBtn">Copy Image</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <audio id="ttsPlayer" hidden></audio>
+  <script src="/app.js"></script>
+</body>
+</html>
