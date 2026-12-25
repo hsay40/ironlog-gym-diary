@@ -1,7 +1,8 @@
-"""Personal Gym Training Diary — single-user, local-first, zero accounts.
+"""IronLog — Personal Gym Training Diary (single-user, local-first, offline-first).
 
-Zero extra dependencies beyond Python stdlib (plus optional `sarvamai` if installed
-and SARVAM_API_KEY is configured in .env).
+Zero extra dependencies beyond Python stdlib (plus optional `sarvamai` SDK).
+All AI calls route strictly through `sarvam_service.py`.
+All fitness math (Epley 1RM, volume, progression, muscle load, calories) lives in `fitness_engine.py`.
 Run: python app.py
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 import base64
 import csv
 import datetime as dt
+import hmac
 import io
 import json
 import os
@@ -22,19 +24,38 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-try:
-    from sarvamai import SarvamAI
-except Exception:
-    SarvamAI = None  # type: ignore
+from fitness_engine import (
+    MUSCLE_GROUPS,
+    calc_cardio_points,
+    calc_e1rm,
+    calc_strength_points,
+    calc_volume,
+    compute_daily_calories,
+    compute_muscle_heatmap,
+    compute_station_progression,
+    suggest_muscles,
+)
+from sarvam_service import (
+    ALLOWED_VOICE_IDS,
+    CONV_MODEL,
+    CHAT_MODEL,
+    LANGUAGE_CONFIG,
+    SarvamService,
+    SarvamServiceError,
+)
 
 BASE_DIR = Path(__file__).parent
 ENV_PATH = BASE_DIR / ".env"
-DATA_PATH = BASE_DIR / "data.json"
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR)))
+DATA_PATH = DATA_DIR / "data.json"
 INDEX_PATH = BASE_DIR / "index.html"
 STYLES_PATH = BASE_DIR / "styles.css"
 APP_JS_PATH = BASE_DIR / "app.js"
-UPLOADS_DIR = BASE_DIR / "uploads"
+UPLOADS_DIR = DATA_DIR / "uploads"
+AI_AUDIO_DIR = UPLOADS_DIR / "ai_audio"
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "").strip()
 
 DATA_LOCK = threading.Lock()
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -67,84 +88,11 @@ def load_env() -> None:
 
 
 load_env()
-API_KEY = os.environ.get("SARVAM_API_KEY", "").strip()
-CLIENT = SarvamAI(api_subscription_key=API_KEY) if (API_KEY and SarvamAI is not None) else None
-
-LANGUAGE_CONFIG: dict[str, dict[str, str]] = {
-    "en-IN": {
-        "label": "English",
-        "tts_lang": "en-IN",
-        "speaker": "ashwin_en_sports_energetic",
-        "instruction": "Reply in crisp, practical Indian English.",
-    },
-    "enhi": {
-        "label": "Hinglish",
-        "tts_lang": "hi-IN",
-        "speaker": "shubh_enhi_companion",
-        "instruction": "Reply in natural Hinglish (Roman script, mix of Hindi and English).",
-    },
-    "hi-IN": {
-        "label": "Hindi",
-        "tts_lang": "hi-IN",
-        "speaker": "ratan_hi_sports",
-        "instruction": "Reply in natural Hindi (Devanagari script).",
-    },
-    "ta-IN": {
-        "label": "Tamil",
-        "tts_lang": "ta-IN",
-        "speaker": "gokul_ta_narration",
-        "instruction": "Reply in natural Tamil.",
-    },
-    "te-IN": {
-        "label": "Telugu",
-        "tts_lang": "te-IN",
-        "speaker": "tarun_te_narration",
-        "instruction": "Reply in natural Telugu.",
-    },
-    "kn-IN": {
-        "label": "Kannada",
-        "tts_lang": "kn-IN",
-        "speaker": "chetan_kn_conversation",
-        "instruction": "Reply in natural Kannada.",
-    },
-}
+ENV_API_KEY = os.environ.get("SARVAM_API_KEY", "").strip()
 
 
 # ---------------------------------------------------------------------------
-# Transparent Formulas
-# ---------------------------------------------------------------------------
-
-def calc_e1rm(weight: float, additional_weight: float, reps: int) -> float:
-    """Epley 1RM formula:
-    total = weight + additional_weight
-    if reps == 1: 1RM = total
-    else: 1RM = total * (1 + reps / 30)
-    """
-    total = max(0.0, float(weight) + float(additional_weight))
-    r = max(1, int(reps))
-    if r == 1:
-        return round(total, 2)
-    return round(total * (1.0 + r / 30.0), 2)
-
-
-def calc_strength_points(sets: int, weight: float, additional_weight: float, reps: int) -> float:
-    """Strength Training Points: sets * (weight + additional_weight) * (1 + reps / 30)."""
-    total = max(0.0, float(weight) + float(additional_weight))
-    s = max(1, int(sets))
-    r = max(1, int(reps))
-    return round(s * total * (1.0 + r / 30.0), 2)
-
-
-def calc_cardio_points(duration_min: float, additional_weight: float, calories: float) -> float:
-    """Cardio Training Points: calories * (1 + additional_weight / 100) + duration_min * 10."""
-    dur = max(0.0, float(duration_min))
-    add_w = max(0.0, float(additional_weight))
-    cals = max(0.0, float(calories))
-    return round(cals * (1.0 + add_w / 100.0) + dur * 10.0, 2)
-
-
-# ---------------------------------------------------------------------------
-# Date & Week Helpers
+# Helpers
 # ---------------------------------------------------------------------------
 
 def now_iso() -> str:
@@ -200,22 +148,49 @@ def safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def normalize_muscle_list(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        raw = [x.strip() for x in raw.split(",") if x.strip()]
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        m = str(item).strip().lower()
+        if m in MUSCLE_GROUPS and m not in out:
+            out.append(m)
+    return out
+
+
 # ---------------------------------------------------------------------------
-# Storage & Migration (local data.json)
+# Storage & Non-Destructive Migration (Schema v3)
 # ---------------------------------------------------------------------------
 
 def default_data() -> dict[str, Any]:
     return {
-        "version": 2,
+        "version": 3,
         "profile": {
             "nickname": "",
             "intro_seen": False,
-            "streak_mode": "weekly",   # "weekly" or "daily"
+            "streak_mode": "weekly",
             "freezes_available": 2,
+            "body_weight_kg": 70.0,
+            "daily_cal_target": 500.0,
+            "strength_met": 5.0,
+            "ai_settings": {
+                "enabled": True,
+                "api_key": "",
+                "preferred_language": "en-IN",
+                "preferred_voice": "ashwin_en_sports_energetic",
+                "device_tts_fallback": True,
+            },
         },
         "stations": [],
         "sessions": [],
-        "frozen_weeks": [],  # e.g. ["2026-W51"]
+        "frozen_weeks": [],
+        "daily_activity": {},       # {"YYYY-MM-DD": {"steps": 0, "non_workout_steps_only": true, "rest_day": false, "strength_met": 5.0}}
+        "machine_library": [],      # saved tutorials + personal seat settings + notes + translations + audio_cache refs
+        "progression_snapshots": {},# {"station_id": last snapshot dict}
+        "ai_cache": {},             # bounded local AI response cache
         "snaps": [],
         "chat": [],
     }
@@ -228,14 +203,44 @@ def migrate_data(raw: Any) -> dict[str, Any]:
     out = dict(base)
     if isinstance(raw.get("profile"), dict):
         prof = dict(base["profile"])
-        prof.update(raw["profile"])
+        for k, v in raw["profile"].items():
+            if k == "ai_settings" and isinstance(v, dict):
+                ai = dict(base["profile"]["ai_settings"])
+                ai.update(v)
+                prof["ai_settings"] = ai
+            else:
+                prof[k] = v
         out["profile"] = prof
-    out["stations"] = raw.get("stations") if isinstance(raw.get("stations"), list) else []
+
+    # Migrate stations non-destructively (add weight_increment + muscle arrays if missing)
+    migrated_stations = []
+    for st in raw.get("stations") or []:
+        if not isinstance(st, dict):
+            continue
+        item = dict(st)
+        item.setdefault("number", "")
+        item.setdefault("mode", "strength")
+        item.setdefault("photo", None)
+        item.setdefault("archived", False)
+        item.setdefault("weight_increment", 2.5)
+        prim = normalize_muscle_list(item.get("primary_muscles"))
+        sec = normalize_muscle_list(item.get("secondary_muscles"))
+        if not prim and not sec:
+            prim, sec = suggest_muscles(item.get("name", ""), item.get("mode", "strength"))
+        item["primary_muscles"] = prim
+        item["secondary_muscles"] = sec
+        migrated_stations.append(item)
+    out["stations"] = migrated_stations
+
     out["sessions"] = raw.get("sessions") if isinstance(raw.get("sessions"), list) else []
     out["frozen_weeks"] = sorted({str(w) for w in (raw.get("frozen_weeks") or []) if w})
+    out["daily_activity"] = raw.get("daily_activity") if isinstance(raw.get("daily_activity"), dict) else {}
+    out["machine_library"] = raw.get("machine_library") if isinstance(raw.get("machine_library"), list) else []
+    out["progression_snapshots"] = raw.get("progression_snapshots") if isinstance(raw.get("progression_snapshots"), dict) else {}
+    out["ai_cache"] = raw.get("ai_cache") if isinstance(raw.get("ai_cache"), dict) else {}
     out["snaps"] = raw.get("snaps") if isinstance(raw.get("snaps"), list) else []
     out["chat"] = raw.get("chat") if isinstance(raw.get("chat"), list) else []
-    out["version"] = 2
+    out["version"] = 3
     return out
 
 
@@ -243,6 +248,7 @@ def load_data() -> dict[str, Any]:
     with DATA_LOCK:
         if not DATA_PATH.exists():
             data = default_data()
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
             DATA_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
             return data
         try:
@@ -254,16 +260,26 @@ def load_data() -> dict[str, Any]:
 
 def save_data(data: dict[str, Any]) -> None:
     with DATA_LOCK:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         DATA_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+# Single centralized Sarvam AI service instance
+SARVAM = SarvamService(
+    get_data=load_data,
+    save_data=save_data,
+    env_api_key=ENV_API_KEY,
+    audio_cache_dir=AI_AUDIO_DIR,
+)
+
+
 # ---------------------------------------------------------------------------
-# Entry / Session Helpers
+# Entry / Session Helpers (reuse canonical formulas!)
 # ---------------------------------------------------------------------------
 
 def enrich_entry(entry: dict[str, Any], station: dict[str, Any] | None = None) -> dict[str, Any]:
     mode = entry.get("mode") or (station.get("mode") if station else "strength")
-    out = {
+    out: dict[str, Any] = {
         "id": entry.get("id") or uuid.uuid4().hex[:10],
         "station_id": entry.get("station_id") or (station["id"] if station else ""),
         "station_name": entry.get("station_name") or (station["name"] if station else "Station"),
@@ -273,29 +289,34 @@ def enrich_entry(entry: dict[str, Any], station: dict[str, Any] | None = None) -
         "note": str(entry.get("note") or "")[:160],
     }
     if mode == "cardio":
-        duration_min = max(0.0, safe_float(entry.get("duration_min"), 0.0))
+        dur = max(0.0, safe_float(entry.get("duration_min"), 0.0))
         add_w = max(0.0, safe_float(entry.get("additional_weight"), 0.0))
-        calories = max(0.0, safe_float(entry.get("calories"), 0.0))
+        cals = max(0.0, safe_float(entry.get("calories"), 0.0))
         out.update({
-            "duration_min": round(duration_min, 2),
+            "duration_min": round(dur, 2),
             "additional_weight": round(add_w, 2),
-            "calories": round(calories, 1),
-            "points": calc_cardio_points(duration_min, add_w, calories),
+            "calories": round(cals, 1),
+            "points": calc_cardio_points(dur, add_w, cals),
         })
     else:
         sets = max(1, safe_int(entry.get("sets"), 1))
         reps = max(1, safe_int(entry.get("reps"), 1))
         weight = max(0.0, safe_float(entry.get("weight"), 0.0))
         add_w = max(0.0, safe_float(entry.get("additional_weight"), 0.0))
+        rpe_raw = entry.get("rpe")
+        rpe = None
+        if rpe_raw not in (None, "", 0):
+            rpe = round(max(1.0, min(10.0, safe_float(rpe_raw))), 1)
         out.update({
             "sets": sets,
             "reps": reps,
             "weight": round(weight, 2),
             "additional_weight": round(add_w, 2),
             "total_weight": round(weight + add_w, 2),
+            "rpe": rpe,
             "e1rm": calc_e1rm(weight, add_w, reps),
             "points": calc_strength_points(sets, weight, add_w, reps),
-            "volume": round(sets * reps * (weight + add_w), 2),
+            "volume": calc_volume(sets, reps, weight, add_w),
         })
     return out
 
@@ -328,7 +349,7 @@ def summarize_session(session: dict[str, Any]) -> dict[str, Any]:
         else:
             strength_pts += pts
             total_sets += max(1, safe_int(e.get("sets"), 1))
-            total_volume += safe_float(e.get("volume"), safe_int(e.get("sets"), 1) * safe_int(e.get("reps"), 1) * (safe_float(e.get("weight")) + safe_float(e.get("additional_weight"))))
+            total_volume += safe_float(e.get("volume"), 0.0)
         if e.get("station_id"):
             station_ids.add(e["station_id"])
     total_pts = round(strength_pts + cardio_pts, 2)
@@ -368,21 +389,31 @@ def completed_sessions(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def find_active_session(data: dict[str, Any]) -> dict[str, Any] | None:
-    for s in data.get("sessions", []):
-        if s.get("is_active"):
-            return s
-    return None
+    return next((s for s in data.get("sessions", []) if s.get("is_active")), None)
 
 
 def find_station(data: dict[str, Any], station_id: str) -> dict[str, Any] | None:
-    for st in data.get("stations", []):
-        if st.get("id") == station_id:
-            return st
-    return None
+    return next((st for st in data.get("stations", []) if st.get("id") == station_id), None)
+
+
+def active_voice_context(data: dict[str, Any]) -> dict[str, Any]:
+    active = find_active_session(data)
+    if active and active.get("entries"):
+        last = active["entries"][-1]
+        return {
+            "last_station_id": last.get("station_id"),
+            "last_station_name": last.get("station_name"),
+            "last_weight": last.get("weight"),
+            "last_additional_weight": last.get("additional_weight", 0),
+            "last_reps": last.get("reps"),
+            "last_sets": last.get("sets"),
+            "last_rpe": last.get("rpe"),
+        }
+    return {"last_station_id": None, "last_weight": None}
 
 
 # ---------------------------------------------------------------------------
-# Streaks, Dashboard, Insights & Per-Station Stats
+# Streaks, Dashboard, Station Stats & Insights
 # ---------------------------------------------------------------------------
 
 def compute_streaks(data: dict[str, Any], completed: list[dict[str, Any]]) -> dict[str, Any]:
@@ -403,7 +434,6 @@ def compute_streaks(data: dict[str, Any], completed: list[dict[str, Any]]) -> di
         points_by_week[wk] = round(points_by_week.get(wk, 0.0) + s["total_points"], 2)
         workouts_by_day[d_iso] = workouts_by_day.get(d_iso, 0) + 1
 
-    # Also allow snaps to count as daily visual indicator (not falsely inflating workout stats)
     snaps_by_day: dict[str, int] = {}
     for sn in data.get("snaps", []):
         d_iso = sn.get("date")
@@ -413,7 +443,6 @@ def compute_streaks(data: dict[str, Any], completed: list[dict[str, Any]]) -> di
     def week_kept(wk: str) -> bool:
         return workouts_by_week.get(wk, 0) > 0 or wk in frozen_set
 
-    # Current weekly streak (consecutive weeks with >=1 workout or freeze)
     weekly_streak = 0
     cur_has = workouts_by_week.get(cur_week_key, 0) > 0
     cur_frozen = cur_week_key in frozen_set
@@ -435,7 +464,6 @@ def compute_streaks(data: dict[str, Any], completed: list[dict[str, Any]]) -> di
     else:
         weekly_status = "broken"
 
-    # Best weekly streak across history
     all_week_keys = set(workouts_by_week.keys()) | frozen_set
     best_weekly = 0
     if all_week_keys:
@@ -451,11 +479,9 @@ def compute_streaks(data: dict[str, Any], completed: list[dict[str, Any]]) -> di
                 run = 0
             c += dt.timedelta(days=7)
 
-    # Seconds left until end of current ISO week (Sunday 23:59:59)
     end_of_week = dt.datetime.combine(cur_week_start + dt.timedelta(days=7), dt.time.min)
     sec_left_week = max(0, int((end_of_week - now).total_seconds()))
 
-    # Calendar-week history (all weeks from earliest activity or minimum 12 weeks)
     earliest = min((parse_iso_date(s.get("date")) for s in completed), default=today)
     span_start = min(week_start_from_date(earliest), cur_week_start - dt.timedelta(days=7 * 11))
     all_weeks: list[dict[str, Any]] = []
@@ -476,7 +502,6 @@ def compute_streaks(data: dict[str, Any], completed: list[dict[str, Any]]) -> di
         })
         c += dt.timedelta(days=7)
 
-    # Daily / session streak (secondary view)
     today_iso = today.isoformat()
     yest_iso = (today - dt.timedelta(days=1)).isoformat()
     daily_streak = 0
@@ -547,14 +572,11 @@ def compute_dashboard(data: dict[str, Any], completed: list[dict[str, Any]]) -> 
     durations = [s["duration_sec"] for s in completed if s["duration_sec"] > 0]
     typical_dur = int(round(sum(durations) / len(durations))) if durations else 0
     last_w = completed[0] if completed else None
-
-    active_stations = [st for st in data["stations"] if not st.get("archived")]
     has_sets = any(bool(s.get("entries")) for s in data["sessions"])
     onboarding = {
         "has_station": len(data["stations"]) > 0,
         "started_workout": len(data["sessions"]) > 0,
         "logged_first_set": has_sets,
-        "active_stations_count": len(active_stations),
         "all_done": len(data["stations"]) > 0 and len(data["sessions"]) > 0 and has_sets,
     }
     return {
@@ -567,21 +589,16 @@ def compute_dashboard(data: dict[str, Any], completed: list[dict[str, Any]]) -> 
     }
 
 
-def compute_station_stats(
-    data: dict[str, Any],
-    station_id: str,
-    timeframe: str = "all",
-) -> dict[str, Any]:
+def compute_station_stats(data: dict[str, Any], station_id: str, timeframe: str = "all") -> dict[str, Any]:
     station = find_station(data, station_id)
     if not station:
         raise ValueError("Station not found.")
 
     tf_days = {"3m": 90, "6m": 180, "1y": 365}.get(timeframe)
     cutoff = (today_date() - dt.timedelta(days=tf_days)).isoformat() if tf_days else None
-
     mode = station.get("mode", "strength")
-    # Gather per-session aggregates (chronological)
     all_points_series: list[dict[str, Any]] = []
+
     for s in sorted(data.get("sessions", []), key=lambda x: (x.get("date", ""), x.get("started_at", ""))):
         if s.get("is_active"):
             continue
@@ -611,9 +628,7 @@ def compute_station_stats(
             max_weight = max(weights, default=0.0)
             avg_weight = (
                 sum((safe_float(e.get("weight")) + safe_float(e.get("additional_weight"))) * max(1, safe_int(e.get("sets"), 1)) for e in matching)
-                / total_sets
-                if total_sets
-                else 0.0
+                / total_sets if total_sets else 0.0
             )
             best_e1rm = max((safe_float(e.get("e1rm")) for e in matching), default=0.0)
             volume = sum(safe_float(e.get("volume")) for e in matching)
@@ -631,14 +646,12 @@ def compute_station_stats(
             }
         all_points_series.append(row)
 
-    # All-time PB computed across all history
     def pct_delta(cur: float, prev: float) -> float | None:
         if prev is None or prev == 0:
             return None
         return round(((cur - prev) / prev) * 100.0, 1)
 
     filtered = [r for r in all_points_series if not cutoff or r["date"] >= cutoff]
-
     if mode == "cardio":
         pb = {
             "max_points": max((r["points"] for r in all_points_series), default=0.0),
@@ -676,6 +689,7 @@ def compute_station_stats(
                 "sets": pct_delta(cur["sets"], prev["sets"]),
             }
 
+    progression = compute_station_progression(station, data.get("sessions", []))
     return {
         "station": station_public(station),
         "timeframe": timeframe,
@@ -684,14 +698,12 @@ def compute_station_stats(
         "latest": all_points_series[-1] if all_points_series else None,
         "pb": pb,
         "deltas": deltas,
+        "progression": progression,
     }
 
 
 def compute_insights(data: dict[str, Any], completed: list[dict[str, Any]]) -> dict[str, Any]:
-    chron = list(reversed(completed))  # oldest -> newest
-
-    # Points history + fair same-machine normalized comparison
-    # For each session, compare each station's points to that station's all-time average points (index=100)
+    chron = list(reversed(completed))
     station_pts_lists: dict[str, list[float]] = {}
     for s in chron:
         per_st: dict[str, float] = {}
@@ -700,9 +712,7 @@ def compute_insights(data: dict[str, Any], completed: list[dict[str, Any]]) -> d
             per_st[sid] = per_st.get(sid, 0.0) + safe_float(e.get("points"))
         for sid, pts in per_st.items():
             station_pts_lists.setdefault(sid, []).append(pts)
-    station_avg = {
-        sid: (sum(vals) / len(vals)) for sid, vals in station_pts_lists.items() if vals and sum(vals) > 0
-    }
+    station_avg = {sid: (sum(vals) / len(vals)) for sid, vals in station_pts_lists.items() if vals and sum(vals) > 0}
 
     points_history = []
     for s in chron:
@@ -710,23 +720,17 @@ def compute_insights(data: dict[str, Any], completed: list[dict[str, Any]]) -> d
         for e in s["entries"]:
             sid = e.get("station_id") or e.get("station_name")
             per_st[sid] = per_st.get(sid, 0.0) + safe_float(e.get("points"))
-        ratios = [
-            (pts / station_avg[sid]) * 100.0
-            for sid, pts in per_st.items()
-            if sid in station_avg and station_avg[sid] > 0
-        ]
-        norm_index = round(sum(ratios) / len(ratios), 1) if ratios else 100.0
+        ratios = [(pts / station_avg[sid]) * 100.0 for sid, pts in per_st.items() if sid in station_avg and station_avg[sid] > 0]
         points_history.append({
             "session_id": s["id"],
             "date": s["date"],
             "total_points": s["total_points"],
             "strength_points": s["strength_points"],
             "cardio_points": s["cardio_points"],
-            "normalized_index": norm_index,
+            "normalized_index": round(sum(ratios) / len(ratios), 1) if ratios else 100.0,
             "exercises": s["exercise_count"],
         })
 
-    # Heatmap across last 26 weeks (~182 days) + all workout day totals
     day_totals: dict[str, dict[str, Any]] = {}
     for s in completed:
         d_iso = s["date"]
@@ -735,7 +739,6 @@ def compute_insights(data: dict[str, Any], completed: list[dict[str, Any]]) -> d
         item["points"] = round(item["points"] + s["total_points"], 2)
         item["duration_sec"] += s["duration_sec"]
 
-    # Overall cumulative metrics
     total_weight_moved = round(sum(s["total_volume"] for s in completed), 1)
     total_time_sec = sum(s["duration_sec"] for s in completed)
     if completed:
@@ -745,7 +748,6 @@ def compute_insights(data: dict[str, Any], completed: list[dict[str, Any]]) -> d
     else:
         avg_per_week = 0.0
 
-    # Personal bests per station
     pbs = []
     for st in data.get("stations", []):
         st_stats = compute_station_stats(data, st["id"], "all")
@@ -760,6 +762,7 @@ def compute_insights(data: dict[str, Any], completed: list[dict[str, Any]]) -> d
             "sessions": st_stats["sessions_total"],
             "pb": st_stats["pb"],
             "deltas": st_stats["deltas"],
+            "progression_status": st_stats["progression"]["status"],
         })
 
     return {
@@ -783,6 +786,15 @@ def station_public(st: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def public_profile(prof: dict[str, Any]) -> dict[str, Any]:
+    """Never expose raw API key in client state responses."""
+    out = dict(prof)
+    ai = dict(out.get("ai_settings") or {})
+    ai.pop("api_key", None)
+    out["ai_settings"] = ai
+    return out
+
+
 def build_state_payload(data: dict[str, Any]) -> dict[str, Any]:
     completed = completed_sessions(data)
     active_raw = find_active_session(data)
@@ -790,40 +802,66 @@ def build_state_payload(data: dict[str, Any]) -> dict[str, Any]:
     streaks = compute_streaks(data, completed)
     dashboard = compute_dashboard(data, completed)
     insights = compute_insights(data, completed)
+
+    today_iso = today_date().isoformat()
+    daily_calories = compute_daily_calories(
+        body_weight_kg=safe_float(data["profile"].get("body_weight_kg"), 70.0),
+        target_kcal=safe_float(data["profile"].get("daily_cal_target"), 500.0),
+        date_iso=today_iso,
+        sessions=data.get("sessions", []),
+        activity_entry=(data.get("daily_activity") or {}).get(today_iso),
+        default_met=safe_float(data["profile"].get("strength_met"), 5.0),
+    )
+
+    progressions = {
+        st["id"]: compute_station_progression(st, data.get("sessions", []))
+        for st in data.get("stations", [])
+    }
+
     snaps = sorted(data.get("snaps", []), key=lambda s: s.get("ts", ""), reverse=True)[:40]
     snaps_out = [
-        {
-            "id": s["id"],
-            "date": s["date"],
-            "ts": s.get("ts", ""),
-            "caption": s.get("caption", ""),
-            "url": f"/uploads/{s['filename']}",
-        }
-        for s in snaps
-        if s.get("filename")
+        {"id": s["id"], "date": s["date"], "ts": s.get("ts", ""), "caption": s.get("caption", ""), "url": f"/uploads/{s['filename']}"}
+        for s in snaps if s.get("filename")
     ]
+
+    ai_status = SARVAM.public_status(data)
     return {
-        "profile": data["profile"],
+        "profile": public_profile(data["profile"]),
         "stations": [station_public(st) for st in data["stations"]],
         "active_session": active,
         "recent_sessions": completed[:40],
         "streaks": streaks,
         "dashboard": dashboard,
         "insights": insights,
+        "progressions": progressions,
+        "daily_calories": daily_calories,
+        "muscle_groups": MUSCLE_GROUPS,
+        "machine_library": data.get("machine_library", []),
         "snaps": snaps_out,
         "chat": data.get("chat", [])[-30:],
-        "api_configured": CLIENT is not None,
-        "languages": [{"code": k, "label": v["label"]} for k, v in LANGUAGE_CONFIG.items()],
+        "ai": ai_status,
+        "api_configured": ai_status["ready"],
+        "languages": ai_status["languages"],
         "formulas": {
             "e1rm": "1RM = (Weight + Additional Weight) × (1 + Reps / 30)  [If Reps == 1, 1RM = Total Weight]",
             "strength_points": "Points = Sets × (Weight + Additional Weight) × (1 + Reps / 30)",
             "cardio_points": "Points = Calories × (1 + Additional Weight / 100) + Duration (min) × 10",
+            "strength_kcal": "MET × 3.5 × BodyWeight (kg) / 200 × Duration (min)",
+            "step_kcal": "Steps × BodyWeight (kg) × 0.0005",
         },
     }
 
 
+def sanitize_backup_export(data: dict[str, Any]) -> dict[str, Any]:
+    """Never include plaintext API keys in exported backups."""
+    copy_data = json.loads(json.dumps(data, ensure_ascii=False))
+    if isinstance(copy_data.get("profile"), dict) and isinstance(copy_data["profile"].get("ai_settings"), dict):
+        copy_data["profile"]["ai_settings"]["api_key"] = ""
+    return copy_data
+
+
 # ---------------------------------------------------------------------------
-# Multipart Parser & Upload Validation
+# Multipart & Upload Validation
 # ---------------------------------------------------------------------------
 
 def parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], dict[str, tuple[bytes, str, str]]]:
@@ -884,40 +922,6 @@ def delete_uploaded_image(filename: str | None) -> None:
         target.unlink(missing_ok=True)
 
 
-def require_client() -> Any:
-    if CLIENT is None:
-        raise RuntimeError("SARVAM_API_KEY is not configured in .env.")
-    return CLIENT
-
-
-def extract_json_object(text: str) -> dict[str, Any]:
-    text = (text or "").strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if not match:
-            raise ValueError("AI response did not contain valid JSON.")
-        return json.loads(match.group(0))
-
-
-def synthesize_tts(text: str, lang_key: str) -> dict[str, str]:
-    client = require_client()
-    lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
-    clean_text = re.sub(r"[*_`#>-]+", " ", text)
-    clean_text = re.sub(r"\s+", " ", clean_text).strip()[:1200]
-    resp = client.text_to_speech.convert(
-        text=clean_text,
-        language_code=lang_cfg["tts_lang"],
-        speaker=lang_cfg["speaker"],
-        model="bulbul:v4-flash",
-        output_audio_codec="mp3",
-    )
-    if not resp.audios:
-        raise RuntimeError("No audio returned by Sarvam TTS.")
-    return {"audio": resp.audios[0], "mime": "audio/mpeg", "speaker": lang_cfg["speaker"]}
-
-
 # ---------------------------------------------------------------------------
 # HTTP Request Handler
 # ---------------------------------------------------------------------------
@@ -925,6 +929,24 @@ def synthesize_tts(text: str, lang_key: str) -> dict[str, str]:
 class DiaryHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         print(f"[{dt.datetime.now().strftime('%H:%M:%S')}] {fmt % args}")
+
+    def check_auth(self) -> bool:
+        if not APP_PASSWORD:
+            return True
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:].strip()).decode("utf-8")
+                _, _, pw = decoded.partition(":")
+                if hmac.compare_digest(pw, APP_PASSWORD):
+                    return True
+            except Exception:
+                pass
+        self.send_response(HTTPStatus.UNAUTHORIZED)
+        self.send_header("WWW-Authenticate", 'Basic realm="IronLog"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
 
     def send_bytes(self, blob: bytes, content_type: str, status: int = 200, cache: str = "no-store", extra_headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
@@ -948,6 +970,8 @@ class DiaryHandler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
     def do_GET(self) -> None:
+        if not self.check_auth():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
@@ -964,6 +988,24 @@ class DiaryHandler(BaseHTTPRequestHandler):
         if path == "/api/state":
             self.send_json(build_state_payload(load_data()))
             return
+        if path == "/api/library":
+            self.send_json({"items": load_data().get("machine_library", [])})
+            return
+        if path == "/api/muscles/heatmap":
+            rng = (qs.get("range") or ["7d"])[0]
+            today = today_date()
+            if rng == "today":
+                start_d, end_d = today.isoformat(), today.isoformat()
+            elif rng == "30d":
+                start_d, end_d = (today - dt.timedelta(days=29)).isoformat(), today.isoformat()
+            elif rng == "custom":
+                start_d = (qs.get("start") or [(today - dt.timedelta(days=6)).isoformat()])[0]
+                end_d = (qs.get("end") or [today.isoformat()])[0]
+            else:
+                start_d, end_d = (today - dt.timedelta(days=6)).isoformat(), today.isoformat()
+            data = load_data()
+            self.send_json(compute_muscle_heatmap(data["stations"], data["sessions"], start_date=start_d, end_date=end_d))
+            return
         if path.startswith("/api/stations/") and path.endswith("/stats"):
             sid = path[len("/api/stations/"):-len("/stats")].strip("/")
             tf = (qs.get("timeframe") or ["all"])[0]
@@ -972,13 +1014,21 @@ class DiaryHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=404)
             return
-        if path == "/api/export/json":
+        if path.startswith("/api/stations/") and path.endswith("/progression"):
+            sid = path[len("/api/stations/"):-len("/progression")].strip("/")
             data = load_data()
-            blob = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
+            st = find_station(data, sid)
+            if not st:
+                self.send_json({"error": "Station not found."}, status=404)
+                return
+            self.send_json(compute_station_progression(st, data["sessions"]))
+            return
+        if path == "/api/export/json":
+            blob = json.dumps(sanitize_backup_export(load_data()), indent=2, ensure_ascii=False).encode("utf-8")
             self.send_bytes(
                 blob,
                 "application/json; charset=utf-8",
-                extra_headers={"Content-Disposition": f'attachment; filename="gym-diary-backup-{today_date().isoformat()}.json"'},
+                extra_headers={"Content-Disposition": f'attachment; filename="ironlog-backup-{today_date().isoformat()}.json"'},
             )
             return
         if path == "/api/export/csv":
@@ -987,8 +1037,8 @@ class DiaryHandler(BaseHTTPRequestHandler):
             writer = csv.writer(buf)
             writer.writerow([
                 "session_id", "date", "duration_sec", "station_number", "station_name",
-                "mode", "sets", "reps", "weight", "additional_weight", "e1rm",
-                "duration_min", "calories", "points", "note", "logged_at",
+                "mode", "sets", "reps", "weight", "additional_weight", "rpe", "e1rm",
+                "volume", "duration_min", "calories", "points", "note", "logged_at",
             ])
             for s in data.get("sessions", []):
                 if s.get("is_active"):
@@ -998,16 +1048,26 @@ class DiaryHandler(BaseHTTPRequestHandler):
                         s.get("id", ""), s.get("date", ""), s.get("duration_sec", 0),
                         e.get("station_number", ""), e.get("station_name", ""), e.get("mode", ""),
                         e.get("sets", ""), e.get("reps", ""), e.get("weight", ""),
-                        e.get("additional_weight", ""), e.get("e1rm", ""),
-                        e.get("duration_min", ""), e.get("calories", ""),
+                        e.get("additional_weight", ""), e.get("rpe", ""), e.get("e1rm", ""),
+                        e.get("volume", ""), e.get("duration_min", ""), e.get("calories", ""),
                         e.get("points", ""), e.get("note", ""), e.get("logged_at", ""),
                     ])
-            blob = buf.getvalue().encode("utf-8")
             self.send_bytes(
-                blob,
+                buf.getvalue().encode("utf-8"),
                 "text/csv; charset=utf-8",
-                extra_headers={"Content-Disposition": f'attachment; filename="gym-diary-workouts-{today_date().isoformat()}.csv"'},
+                extra_headers={"Content-Disposition": f'attachment; filename="ironlog-workouts-{today_date().isoformat()}.csv"'},
             )
+            return
+        if path.startswith("/uploads/ai_audio/"):
+            filename = path[len("/uploads/ai_audio/"):]
+            if not re.fullmatch(r"[a-zA-Z0-9._-]+\.mp3", filename) or not AI_AUDIO_DIR.exists():
+                self.send_json({"error": "Not found"}, status=404)
+                return
+            target = (AI_AUDIO_DIR / filename).resolve()
+            if target.parent != AI_AUDIO_DIR.resolve() or not target.is_file():
+                self.send_json({"error": "Not found"}, status=404)
+                return
+            self.send_bytes(target.read_bytes(), "audio/mpeg", cache="public, max-age=86400")
             return
         if path.startswith("/uploads/"):
             filename = path[len("/uploads/"):]
@@ -1021,18 +1081,20 @@ class DiaryHandler(BaseHTTPRequestHandler):
             if target.parent != UPLOADS_DIR.resolve() or not target.is_file():
                 self.send_json({"error": "Not found"}, status=404)
                 return
-            ext = target.suffix.lower()
-            mime = ALLOWED_IMAGE_EXTS.get(ext, "application/octet-stream")
+            mime = ALLOWED_IMAGE_EXTS.get(target.suffix.lower(), "application/octet-stream")
             self.send_bytes(target.read_bytes(), mime, cache="public, max-age=3600")
             return
         self.send_json({"error": "Not found"}, status=404)
 
     def do_POST(self) -> None:
+        if not self.check_auth():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         try:
             routes = {
                 "/api/profile": self.handle_profile,
+                "/api/activity/daily": self.handle_daily_activity,
                 "/api/streak/freeze": self.handle_toggle_freeze,
                 "/api/stations/create": self.handle_create_station,
                 "/api/stations/update": self.handle_update_station,
@@ -1046,12 +1108,29 @@ class DiaryHandler(BaseHTTPRequestHandler):
                 "/api/sessions/retroactive": self.handle_retroactive_session,
                 "/api/sessions/entry": self.handle_log_entry,
                 "/api/sessions/entry/delete": self.handle_delete_entry,
+                "/api/sessions/repeat-last": self.handle_repeat_last,
                 "/api/import/json": self.handle_import_json,
                 "/api/snaps/upload": self.handle_upload_snap,
                 "/api/snaps/delete": self.handle_delete_snap,
+                # AI Settings & Cache
+                "/api/ai/settings": self.handle_ai_settings,
+                "/api/ai/test": self.handle_ai_test,
+                "/api/ai/cache/clear": self.handle_ai_cache_clear,
+                # Feature 1: Voice Logging (preview only, NEVER auto-saves!)
+                "/api/ai/voice-parse": self.handle_ai_voice_parse,
+                "/api/ai/quick-log": self.handle_ai_voice_parse,
+                # Feature 2: Optional Hindi/Hinglish progression explanation
+                "/api/ai/explain-progression": self.handle_ai_explain_progression,
+                # Feature 4: Unified Machine Library, Vision OCR, Tutorials, Translate, Bulbul TTS
+                "/api/library/save": self.handle_library_save,
+                "/api/library/delete": self.handle_library_delete,
+                "/api/library/generate": self.handle_library_generate,
+                "/api/library/translate": self.handle_library_translate,
+                "/api/library/tts": self.handle_library_tts,
+                "/api/ai/identify-machine": self.handle_ai_identify_machine,
+                "/api/ai/detect-station": self.handle_ai_identify_machine,
+                # Existing Sarvam AI diary actions (all via SARVAM service!)
                 "/api/ai/streak-brief": self.handle_ai_streak_brief,
-                "/api/ai/detect-station": self.handle_ai_detect_station,
-                "/api/ai/quick-log": self.handle_ai_quick_log,
                 "/api/ai/session-recap": self.handle_ai_session_recap,
                 "/api/ai/analyze-insights": self.handle_ai_analyze_insights,
                 "/api/ai/station-insight": self.handle_ai_station_insight,
@@ -1067,12 +1146,14 @@ class DiaryHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Not found"}, status=404)
                 return
             handler()
+        except SarvamServiceError as exc:
+            self.send_json({"error": str(exc), "offline": exc.offline, "rate_limited": exc.rate_limited}, status=exc.status)
         except ValueError as exc:
             self.send_json({"error": str(exc)}, status=400)
         except Exception as exc:
             self.send_json({"error": str(exc)}, status=500)
 
-    # --- Profile & Streaks ---
+    # --- Profile, Daily Activity & Streaks ---
 
     def handle_profile(self) -> None:
         body = self.read_json()
@@ -1086,6 +1167,36 @@ class DiaryHandler(BaseHTTPRequestHandler):
             prof["streak_mode"] = body["streak_mode"]
         if "freezes_available" in body:
             prof["freezes_available"] = max(0, min(12, safe_int(body["freezes_available"], 2)))
+        if "body_weight_kg" in body:
+            bw = safe_float(body["body_weight_kg"], -1)
+            if bw < 25 or bw > 300:
+                raise ValueError("Body weight must be between 25 and 300 kg.")
+            prof["body_weight_kg"] = round(bw, 1)
+        if "daily_cal_target" in body:
+            tgt = safe_float(body["daily_cal_target"], -1)
+            if tgt < 50 or tgt > 5000:
+                raise ValueError("Daily calorie target must be between 50 and 5000 kcal.")
+            prof["daily_cal_target"] = round(tgt, 0)
+        if "strength_met" in body:
+            met = safe_float(body["strength_met"], 5.0)
+            prof["strength_met"] = round(max(2.0, min(12.0, met)), 1)
+        save_data(data)
+        self.send_json(build_state_payload(data))
+
+    def handle_daily_activity(self) -> None:
+        body = self.read_json()
+        date_iso = parse_iso_date(body.get("date")).isoformat()
+        data = load_data()
+        cur = dict((data.get("daily_activity") or {}).get(date_iso) or {})
+        if "steps" in body:
+            cur["steps"] = max(0, min(150000, safe_int(body["steps"], 0)))
+        if "non_workout_steps_only" in body:
+            cur["non_workout_steps_only"] = bool(body["non_workout_steps_only"])
+        if "rest_day" in body:
+            cur["rest_day"] = bool(body["rest_day"])
+        if "strength_met" in body:
+            cur["strength_met"] = round(max(2.0, min(12.0, safe_float(body["strength_met"], 5.0))), 1)
+        data.setdefault("daily_activity", {})[date_iso] = cur
         save_data(data)
         self.send_json(build_state_payload(data))
 
@@ -1100,7 +1211,7 @@ class DiaryHandler(BaseHTTPRequestHandler):
         else:
             avail = safe_int(data["profile"].get("freezes_available"), 2)
             if avail <= 0:
-                raise ValueError("No Streak Freezes left. Adjust freeze balance in Settings if needed.")
+                raise ValueError("No Streak Freezes left. Adjust balance in Settings.")
             frozen.add(wk)
             data["profile"]["freezes_available"] = avail - 1
         data["frozen_weeks"] = sorted(frozen)
@@ -1117,23 +1228,34 @@ class DiaryHandler(BaseHTTPRequestHandler):
             name = fields.get("name", "").strip()
             number = fields.get("number", "").strip()
             mode = fields.get("mode", "strength").strip().lower()
+            inc = safe_float(fields.get("weight_increment"), 2.5)
+            prim = normalize_muscle_list(fields.get("primary_muscles"))
+            sec = normalize_muscle_list(fields.get("secondary_muscles"))
             photo_name = save_uploaded_image(*files["photo"]) if "photo" in files else None
         else:
             body = self.read_json()
             name = str(body.get("name") or "").strip()
             number = str(body.get("number") or "").strip()
             mode = str(body.get("mode") or "strength").strip().lower()
+            inc = safe_float(body.get("weight_increment"), 2.5)
+            prim = normalize_muscle_list(body.get("primary_muscles"))
+            sec = normalize_muscle_list(body.get("secondary_muscles"))
             photo_name = None
         if not name:
             raise ValueError("Station name is required.")
         if mode not in ("strength", "cardio"):
             mode = "strength"
+        if not prim and not sec:
+            prim, sec = suggest_muscles(name, mode)
         data = load_data()
         station = {
             "id": uuid.uuid4().hex[:10],
             "name": name[:60],
             "number": number[:12].lstrip("#"),
             "mode": mode,
+            "weight_increment": round(max(0.25, min(50.0, inc)), 2),
+            "primary_muscles": prim,
+            "secondary_muscles": sec,
             "photo": photo_name,
             "archived": False,
             "created_at": now_iso(),
@@ -1153,6 +1275,9 @@ class DiaryHandler(BaseHTTPRequestHandler):
             name = fields.get("name")
             number = fields.get("number")
             mode = fields.get("mode")
+            inc = fields.get("weight_increment")
+            prim = fields.get("primary_muscles")
+            sec = fields.get("secondary_muscles")
             remove_photo = fields.get("remove_photo", "").lower() in ("true", "1", "yes")
             new_photo = save_uploaded_image(*files["photo"]) if "photo" in files else None
         else:
@@ -1161,6 +1286,9 @@ class DiaryHandler(BaseHTTPRequestHandler):
             name = body.get("name")
             number = body.get("number")
             mode = body.get("mode")
+            inc = body.get("weight_increment")
+            prim = body.get("primary_muscles")
+            sec = body.get("secondary_muscles")
             remove_photo = bool(body.get("remove_photo"))
             new_photo = None
         data = load_data()
@@ -1173,6 +1301,12 @@ class DiaryHandler(BaseHTTPRequestHandler):
             st["number"] = str(number).strip()[:12].lstrip("#")
         if mode in ("strength", "cardio"):
             st["mode"] = mode
+        if inc not in (None, ""):
+            st["weight_increment"] = round(max(0.25, min(50.0, safe_float(inc, 2.5))), 2)
+        if prim is not None:
+            st["primary_muscles"] = normalize_muscle_list(prim)
+        if sec is not None:
+            st["secondary_muscles"] = normalize_muscle_list(sec)
         if remove_photo and st.get("photo"):
             delete_uploaded_image(st["photo"])
             st["photo"] = None
@@ -1194,79 +1328,82 @@ class DiaryHandler(BaseHTTPRequestHandler):
         save_data(data)
         self.send_json(build_state_payload(data))
 
-    # --- Live & Retroactive Sessions ---
+    # --- Sessions ---
 
     def handle_start_session(self) -> None:
         data = load_data()
-        existing = find_active_session(data)
-        if existing:
-            self.send_json(build_state_payload(data))
-            return
-        session = {
-            "id": uuid.uuid4().hex[:10],
-            "date": today_date().isoformat(),
-            "started_at": now_iso(),
-            "ended_at": None,
-            "duration_sec": 0,
-            "paused_sec": 0,
-            "is_active": True,
-            "is_paused": False,
-            "paused_at": None,
-            "retroactive": False,
-            "note": "",
-            "entries": [],
-        }
-        data["sessions"].append(session)
-        save_data(data)
+        if not find_active_session(data):
+            data["sessions"].append({
+                "id": uuid.uuid4().hex[:10],
+                "date": today_date().isoformat(),
+                "started_at": now_iso(),
+                "ended_at": None,
+                "duration_sec": 0,
+                "paused_sec": 0,
+                "is_active": True,
+                "is_paused": False,
+                "paused_at": None,
+                "retroactive": False,
+                "note": "",
+                "entries": [],
+            })
+            save_data(data)
         self.send_json(build_state_payload(data))
 
     def handle_pause_session(self) -> None:
         data = load_data()
-        session = find_active_session(data)
-        if not session:
+        s = find_active_session(data)
+        if not s:
             raise ValueError("No active workout.")
-        if not session.get("is_paused"):
-            session["is_paused"] = True
-            session["paused_at"] = now_iso()
+        if not s.get("is_paused"):
+            s["is_paused"] = True
+            s["paused_at"] = now_iso()
             save_data(data)
         self.send_json(build_state_payload(data))
 
     def handle_resume_session(self) -> None:
         data = load_data()
-        session = find_active_session(data)
-        if not session:
+        s = find_active_session(data)
+        if not s:
             raise ValueError("No active workout.")
-        if session.get("is_paused"):
-            paused_at = parse_iso_dt(session.get("paused_at"))
-            if paused_at:
-                delta = max(0, int((dt.datetime.now() - paused_at).total_seconds()))
-                session["paused_sec"] = max(0, safe_int(session.get("paused_sec"), 0)) + delta
-            session["is_paused"] = False
-            session["paused_at"] = None
+        if s.get("is_paused"):
+            pa = parse_iso_dt(s.get("paused_at"))
+            if pa:
+                s["paused_sec"] = max(0, safe_int(s.get("paused_sec"), 0)) + max(0, int((dt.datetime.now() - pa).total_seconds()))
+            s["is_paused"] = False
+            s["paused_at"] = None
             save_data(data)
         self.send_json(build_state_payload(data))
 
     def handle_end_session(self) -> None:
         body = self.read_json()
         data = load_data()
-        session = find_active_session(data)
-        if not session:
+        s = find_active_session(data)
+        if not s:
             raise ValueError("No active workout.")
-        if not session.get("entries"):
-            raise ValueError("Log at least one exercise before ending, or discard this session.")
-        duration = compute_session_duration_sec(session)
+        if not s.get("entries"):
+            raise ValueError("Log at least one exercise before ending, or discard.")
+        dur = compute_session_duration_sec(s)
         if body.get("override_duration_min") not in (None, ""):
-            duration = max(60, int(safe_float(body["override_duration_min"]) * 60))
-        session["duration_sec"] = duration
-        session["ended_at"] = now_iso()
-        session["is_active"] = False
-        session["is_paused"] = False
-        session["paused_at"] = None
+            dur = max(60, int(safe_float(body["override_duration_min"]) * 60))
+        s["duration_sec"] = dur
+        s["ended_at"] = now_iso()
+        s["is_active"] = False
+        s["is_paused"] = False
+        s["paused_at"] = None
         if body.get("note") is not None:
-            session["note"] = str(body.get("note") or "").strip()[:240]
+            s["note"] = str(body.get("note") or "").strip()[:240]
+
+        # Snapshot progression for touched stations
+        touched = {e.get("station_id") for e in s.get("entries", []) if e.get("station_id")}
+        for sid in touched:
+            st = find_station(data, sid)
+            if st:
+                data.setdefault("progression_snapshots", {})[sid] = compute_station_progression(st, data["sessions"])
+
         save_data(data)
         payload = build_state_payload(data)
-        payload["summary"] = summarize_session(session)
+        payload["summary"] = summarize_session(s)
         self.send_json(payload)
 
     def handle_discard_session(self) -> None:
@@ -1286,20 +1423,13 @@ class DiaryHandler(BaseHTTPRequestHandler):
     def handle_log_entry(self) -> None:
         body = self.read_json()
         data = load_data()
-        session_id = str(body.get("session_id") or "").strip()
-        session = None
-        if session_id:
-            session = next((s for s in data["sessions"] if s.get("id") == session_id), None)
-        else:
-            session = find_active_session(data)
+        sid = str(body.get("session_id") or "").strip()
+        session = next((s for s in data["sessions"] if s.get("id") == sid), None) if sid else find_active_session(data)
         if not session:
-            raise ValueError("No active or target workout session found.")
-
-        station_id = str(body.get("station_id") or "").strip()
-        station = find_station(data, station_id)
+            raise ValueError("No active workout session found.")
+        station = find_station(data, str(body.get("station_id") or "").strip())
         if not station:
             raise ValueError("Please pick a valid gym station.")
-
         entry = enrich_entry({**body, "mode": station.get("mode", "strength")}, station)
         session.setdefault("entries", []).append(entry)
         save_data(data)
@@ -1307,15 +1437,31 @@ class DiaryHandler(BaseHTTPRequestHandler):
         payload["logged_entry"] = entry
         self.send_json(payload)
 
+    def handle_repeat_last(self) -> None:
+        data = load_data()
+        session = find_active_session(data)
+        if not session or not session.get("entries"):
+            raise ValueError("No previous set to repeat yet in this session.")
+        last = dict(session["entries"][-1])
+        last.pop("id", None)
+        last["logged_at"] = now_iso()
+        station = find_station(data, last.get("station_id", ""))
+        entry = enrich_entry(last, station)
+        session["entries"].append(entry)
+        save_data(data)
+        payload = build_state_payload(data)
+        payload["logged_entry"] = entry
+        self.send_json(payload)
+
     def handle_delete_entry(self) -> None:
         body = self.read_json()
-        session_id = str(body.get("session_id") or "").strip()
-        entry_id = str(body.get("entry_id") or "").strip()
+        sid = str(body.get("session_id") or "").strip()
+        eid = str(body.get("entry_id") or "").strip()
         data = load_data()
-        session = next((s for s in data["sessions"] if s.get("id") == session_id), None) if session_id else find_active_session(data)
+        session = next((s for s in data["sessions"] if s.get("id") == sid), None) if sid else find_active_session(data)
         if not session:
             raise ValueError("Session not found.")
-        session["entries"] = [e for e in session.get("entries", []) if e.get("id") != entry_id]
+        session["entries"] = [e for e in session.get("entries", []) if e.get("id") != eid]
         save_data(data)
         self.send_json(build_state_payload(data))
 
@@ -1324,20 +1470,17 @@ class DiaryHandler(BaseHTTPRequestHandler):
         date_iso = parse_iso_date(body.get("date")).isoformat()
         duration_min = max(1.0, safe_float(body.get("duration_min"), 45.0))
         note = str(body.get("note") or "").strip()[:240]
-        raw_entries = body.get("entries") or []
         data = load_data()
-
-        built_entries = []
-        for item in raw_entries:
+        built = []
+        for item in body.get("entries") or []:
             st = find_station(data, str(item.get("station_id") or ""))
             if not st:
                 continue
-            item_copy = dict(item)
-            item_copy["logged_at"] = f"{date_iso}T12:00:00"
-            built_entries.append(enrich_entry(item_copy, st))
-        if not built_entries:
-            raise ValueError("Add at least one exercise entry for the missed workout.")
-
+            ic = dict(item)
+            ic["logged_at"] = f"{date_iso}T12:00:00"
+            built.append(enrich_entry(ic, st))
+        if not built:
+            raise ValueError("Add at least one exercise entry.")
         session = {
             "id": uuid.uuid4().hex[:10],
             "date": date_iso,
@@ -1350,7 +1493,7 @@ class DiaryHandler(BaseHTTPRequestHandler):
             "paused_at": None,
             "retroactive": True,
             "note": note,
-            "entries": built_entries,
+            "entries": built,
         }
         data["sessions"].append(session)
         save_data(data)
@@ -1358,7 +1501,7 @@ class DiaryHandler(BaseHTTPRequestHandler):
         payload["summary"] = summarize_session(session)
         self.send_json(payload)
 
-    # --- Import / Export ---
+    # --- Backup Import ---
 
     def handle_import_json(self) -> None:
         body = self.read_json()
@@ -1367,60 +1510,48 @@ class DiaryHandler(BaseHTTPRequestHandler):
         if not isinstance(incoming, dict):
             raise ValueError("Invalid JSON backup format.")
         migrated = migrate_data(incoming)
-
         if mode == "replace":
+            # Preserve existing local API key if backup had it stripped
+            cur = load_data()
+            if not migrated["profile"]["ai_settings"].get("api_key"):
+                migrated["profile"]["ai_settings"]["api_key"] = cur["profile"]["ai_settings"].get("api_key", "")
             save_data(migrated)
             self.send_json(build_state_payload(migrated))
             return
 
-        # Safe merge by ID
         data = load_data()
-        existing_st_ids = {st["id"] for st in data["stations"]}
-        for st in migrated["stations"]:
-            if st.get("id") and st["id"] not in existing_st_ids:
-                data["stations"].append(st)
-                existing_st_ids.add(st["id"])
-
-        existing_sess_ids = {s["id"] for s in data["sessions"]}
-        for s in migrated["sessions"]:
-            if s.get("id") and s["id"] not in existing_sess_ids:
-                data["sessions"].append(s)
-                existing_sess_ids.add(s["id"])
-
+        for coll in ("stations", "sessions", "snaps", "machine_library"):
+            existing_ids = {x.get("id") for x in data[coll] if isinstance(x, dict)}
+            for item in migrated[coll]:
+                if isinstance(item, dict) and item.get("id") and item["id"] not in existing_ids:
+                    data[coll].append(item)
+                    existing_ids.add(item["id"])
         data["frozen_weeks"] = sorted(set(data["frozen_weeks"]) | set(migrated["frozen_weeks"]))
-        existing_snap_ids = {sn["id"] for sn in data["snaps"]}
-        for sn in migrated["snaps"]:
-            if sn.get("id") and sn["id"] not in existing_snap_ids:
-                data["snaps"].append(sn)
-                existing_snap_ids.add(sn["id"])
-        if migrated["profile"].get("nickname") and not data["profile"].get("nickname"):
-            data["profile"]["nickname"] = migrated["profile"]["nickname"]
+        for d_iso, entry in (migrated.get("daily_activity") or {}).items():
+            data.setdefault("daily_activity", {}).setdefault(d_iso, entry)
+        for sid, snap in (migrated.get("progression_snapshots") or {}).items():
+            data.setdefault("progression_snapshots", {}).setdefault(sid, snap)
         save_data(data)
         self.send_json(build_state_payload(data))
 
-    # --- Gym Snaps (photo check-ins) ---
+    # --- Snaps ---
 
     def handle_upload_snap(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0:
-            raise ValueError("No image uploaded.")
-        if length > MAX_UPLOAD_BYTES:
-            raise ValueError("Image too large (max 12 MB).")
-        ct = self.headers.get("Content-Type", "")
-        fields, files = parse_multipart(ct, self.rfile.read(length))
-        file_entry = files.get("image") or (next(iter(files.values())) if files else None)
-        if not file_entry:
+        if length <= 0 or length > MAX_UPLOAD_BYTES:
+            raise ValueError("Upload must be a valid image under 12 MB.")
+        fields, files = parse_multipart(self.headers.get("Content-Type", ""), self.rfile.read(length))
+        entry = files.get("image") or (next(iter(files.values())) if files else None)
+        if not entry:
             raise ValueError("Please select an image file.")
-        filename = save_uploaded_image(*file_entry)
-        caption = fields.get("caption", "")[:140]
+        filename = save_uploaded_image(*entry)
         data = load_data()
-        snap_id = uuid.uuid4().hex[:10]
         data["snaps"].append({
-            "id": snap_id,
+            "id": uuid.uuid4().hex[:10],
             "date": today_date().isoformat(),
             "ts": now_iso(),
             "filename": filename,
-            "caption": caption,
+            "caption": fields.get("caption", "")[:140],
         })
         save_data(data)
         self.send_json(build_state_payload(data))
@@ -1429,8 +1560,8 @@ class DiaryHandler(BaseHTTPRequestHandler):
         body = self.read_json()
         sid = str(body.get("id") or "").strip()
         data = load_data()
-        kept = []
         removed = None
+        kept = []
         for sn in data.get("snaps", []):
             if sn.get("id") == sid:
                 removed = sn.get("filename")
@@ -1441,14 +1572,250 @@ class DiaryHandler(BaseHTTPRequestHandler):
         delete_uploaded_image(removed)
         self.send_json(build_state_payload(data))
 
-    # --- Full Sarvam AI Integrations (single-user, data-grounded, no pre-made plans) ---
+    # --- Centralized Sarvam AI Settings & Cache ---
+
+    def handle_ai_settings(self) -> None:
+        body = self.read_json()
+        data = load_data()
+        ai = data["profile"].setdefault("ai_settings", {})
+        if "enabled" in body:
+            ai["enabled"] = bool(body["enabled"])
+        if "api_key" in body:
+            val = str(body["api_key"] or "").strip()
+            ai["api_key"] = val
+            SARVAM.reset_client()
+        if "clear_api_key" in body and body["clear_api_key"]:
+            ai["api_key"] = ""
+            SARVAM.reset_client()
+        if body.get("preferred_language") in LANGUAGE_CONFIG:
+            ai["preferred_language"] = body["preferred_language"]
+        if body.get("preferred_voice") in ALLOWED_VOICE_IDS:
+            ai["preferred_voice"] = body["preferred_voice"]
+        if "device_tts_fallback" in body:
+            ai["device_tts_fallback"] = bool(body["device_tts_fallback"])
+        save_data(data)
+        self.send_json(build_state_payload(data))
+
+    def handle_ai_test(self) -> None:
+        self.send_json(SARVAM.test_connection())
+
+    def handle_ai_cache_clear(self) -> None:
+        result = SARVAM.clear_cache()
+        payload = build_state_payload(load_data())
+        payload["cleared"] = result
+        self.send_json(payload)
+
+    # --- Feature 1: Smart Voice Workout Parsing (preview only!) ---
+
+    def handle_ai_voice_parse(self) -> None:
+        body = self.read_json()
+        transcript = str(body.get("text") or body.get("transcript") or "").strip()
+        if not transcript:
+            raise ValueError("Please type or speak a workout command.")
+        data = load_data()
+        res = SARVAM.parse_voice_workout(
+            transcript=transcript,
+            stations=data.get("stations", []),
+            active_context=active_voice_context(data),
+        )
+        self.send_json(res)
+
+    # --- Feature 2: Optional Hindi/Hinglish Progression Explanation ---
+
+    def handle_ai_explain_progression(self) -> None:
+        body = self.read_json()
+        sid = str(body.get("station_id") or "").strip()
+        lang = str(body.get("language") or "enhi")
+        data = load_data()
+        st = find_station(data, sid)
+        if not st:
+            raise ValueError("Station not found.")
+        prog = compute_station_progression(st, data.get("sessions", []))
+        res = SARVAM.explain_progression(station_name=st["name"], progression=prog, language=lang)
+        self.send_json({**res, "progression": prog})
+
+    # --- Feature 4: Unified Personal Machine Library & Tutorials ---
+
+    def handle_library_save(self) -> None:
+        body = self.read_json()
+        data = load_data()
+        lib = data.setdefault("machine_library", [])
+        item_id = str(body.get("id") or "").strip()
+        station_id = str(body.get("station_id") or "").strip() or None
+        name = str(body.get("name") or "").strip()[:80]
+        if not name:
+            raise ValueError("Machine name is required.")
+
+        existing = None
+        if item_id:
+            existing = next((x for x in lib if x.get("id") == item_id), None)
+        elif station_id:
+            existing = next((x for x in lib if x.get("station_id") == station_id), None)
+
+        if existing is None:
+            existing = {
+                "id": uuid.uuid4().hex[:10],
+                "station_id": station_id,
+                "name": name,
+                "personal_seat_setting": "",
+                "personal_notes": "",
+                "tutorials": {},      # {"en-IN": {...}, "hi-IN": {...}, "enhi": {...}}
+                "audio_cache": {},    # {"en-IN:setup": "/uploads/ai_audio/xxx.mp3"}
+                "updated_at": now_iso(),
+            }
+            lib.append(existing)
+
+        existing["name"] = name
+        if station_id is not None:
+            existing["station_id"] = station_id
+        if "personal_seat_setting" in body:
+            existing["personal_seat_setting"] = str(body["personal_seat_setting"] or "")[:120]
+        if "personal_notes" in body:
+            existing["personal_notes"] = str(body["personal_notes"] or "")[:400]
+        if isinstance(body.get("tutorial"), dict):
+            lang = str(body.get("language") or "en-IN")
+            existing.setdefault("tutorials", {})[lang] = body["tutorial"]
+        existing["updated_at"] = now_iso()
+        save_data(data)
+        payload = build_state_payload(data)
+        payload["item"] = existing
+        self.send_json(payload)
+
+    def handle_library_delete(self) -> None:
+        body = self.read_json()
+        item_id = str(body.get("id") or "").strip()
+        data = load_data()
+        data["machine_library"] = [x for x in data.get("machine_library", []) if x.get("id") != item_id]
+        save_data(data)
+        self.send_json(build_state_payload(data))
+
+    def handle_library_generate(self) -> None:
+        body = self.read_json()
+        name = str(body.get("name") or "").strip()
+        mode = str(body.get("mode") or "strength")
+        lang = str(body.get("language") or "en-IN")
+        station_id = str(body.get("station_id") or "").strip() or None
+        force_refresh = bool(body.get("refresh", False))
+        extra = str(body.get("extra_context") or "").strip()
+        if not name:
+            raise ValueError("Enter a machine name first.")
+
+        data = load_data()
+        lib = data.setdefault("machine_library", [])
+        existing = next(
+            (x for x in lib if (station_id and x.get("station_id") == station_id) or x.get("name", "").lower() == name.lower()),
+            None,
+        )
+        # Cache-first check inside machine_library (100% offline repeat views!)
+        if existing and not force_refresh and (existing.get("tutorials") or {}).get(lang):
+            self.send_json({"item": existing, "tutorial": existing["tutorials"][lang], "language": lang, "cached": True, "state": build_state_payload(data)})
+            return
+
+        gen = SARVAM.generate_machine_tutorial(machine_name=name, mode=mode, extra_context=extra, language=lang, use_cache=not force_refresh)
+        data = load_data()
+        lib = data.setdefault("machine_library", [])
+        existing = next(
+            (x for x in lib if (station_id and x.get("station_id") == station_id) or x.get("name", "").lower() == name.lower()),
+            None,
+        )
+        if existing is None:
+            existing = {
+                "id": uuid.uuid4().hex[:10],
+                "station_id": station_id,
+                "name": gen["tutorial"]["name"] or name,
+                "personal_seat_setting": "",
+                "personal_notes": "",
+                "tutorials": {},
+                "audio_cache": {},
+                "updated_at": now_iso(),
+            }
+            lib.append(existing)
+        existing.setdefault("tutorials", {})[lang] = gen["tutorial"]
+        existing["updated_at"] = now_iso()
+        save_data(data)
+        self.send_json({"item": existing, "tutorial": gen["tutorial"], "language": lang, "cached": gen["cached"], "state": build_state_payload(data)})
+
+    def handle_library_translate(self) -> None:
+        body = self.read_json()
+        item_id = str(body.get("id") or "").strip()
+        target_lang = str(body.get("target_language") or "hi-IN")
+        data = load_data()
+        item = next((x for x in data.get("machine_library", []) if x.get("id") == item_id), None)
+        if not item or not item.get("tutorials"):
+            raise ValueError("Generate a tutorial first before translating.")
+        # Cache-first check!
+        if item["tutorials"].get(target_lang) and not body.get("refresh"):
+            self.send_json({"item": item, "tutorial": item["tutorials"][target_lang], "language": target_lang, "cached": True})
+            return
+        source = item["tutorials"].get("en-IN") or next(iter(item["tutorials"].values()))
+        tr = SARVAM.translate_tutorial(source, target_lang)
+        data = load_data()
+        item = next((x for x in data.get("machine_library", []) if x.get("id") == item_id), None)
+        if item:
+            item.setdefault("tutorials", {})[target_lang] = tr["tutorial"]
+            item["updated_at"] = now_iso()
+            save_data(data)
+        self.send_json({"item": item, "tutorial": tr["tutorial"], "language": target_lang, "cached": tr["cached"]})
+
+    def handle_library_tts(self) -> None:
+        body = self.read_json()
+        item_id = str(body.get("id") or "").strip()
+        lang = str(body.get("language") or "en-IN")
+        section = str(body.get("section") or "execution").lower()
+        data = load_data()
+        item = next((x for x in data.get("machine_library", []) if x.get("id") == item_id), None)
+        if not item:
+            raise ValueError("Library item not found.")
+        tut = (item.get("tutorials") or {}).get(lang) or next(iter((item.get("tutorials") or {}).values()), None)
+        if not tut:
+            raise ValueError("No tutorial saved for this machine yet.")
+
+        cache_key = f"{lang}:{section}"
+        cached_url = (item.get("audio_cache") or {}).get(cache_key)
+        if cached_url and not body.get("refresh"):
+            fname = cached_url.rsplit("/", 1)[-1]
+            if re.fullmatch(r"[a-zA-Z0-9._-]+\.mp3", fname) and (AI_AUDIO_DIR / fname).is_file():
+                self.send_json({"audio_url": cached_url, "cached": True, "section": section, "language": lang})
+                return
+
+        if section == "setup":
+            text = f"Setup for {tut.get('name','')}. {tut.get('seat_setup','')}. Starting position: {tut.get('starting_position','')}"
+        elif section == "breathing":
+            text = f"Breathing cue for {tut.get('name','')}. {tut.get('breathing','')}"
+        elif section == "mistakes":
+            text = f"Common mistakes on {tut.get('name','')}. " + ". ".join(tut.get("common_mistakes") or []) + f". Safety: {tut.get('safety_notes','')}"
+        else:
+            steps = tut.get("execution_steps") or []
+            text = f"How to perform {tut.get('name','')}. " + ". ".join(f"Step {i+1}: {s}" for i, s in enumerate(steps))
+
+        tts = SARVAM.synthesize_speech(text, language=lang, use_cache=not body.get("refresh"))
+        data = load_data()
+        item = next((x for x in data.get("machine_library", []) if x.get("id") == item_id), None)
+        if item:
+            item.setdefault("audio_cache", {})[cache_key] = tts["audio_url"]
+            save_data(data)
+        self.send_json({"audio_url": tts["audio_url"], "audio": tts["audio"], "cached": tts["cached"], "section": section, "language": lang})
+
+    def handle_ai_identify_machine(self) -> None:
+        ct = self.headers.get("Content-Type", "")
+        length = int(self.headers.get("Content-Length", "0"))
+        if "multipart/form-data" not in ct or length <= 0 or length > MAX_UPLOAD_BYTES:
+            raise ValueError("Attach a gym machine photo under 12 MB.")
+        _, files = parse_multipart(ct, self.rfile.read(length))
+        entry = files.get("photo") or (next(iter(files.values())) if files else None)
+        if not entry:
+            raise ValueError("No photo found.")
+        img_bytes, orig_name, mime = entry
+        safe_mime = ALLOWED_IMAGE_EXTS.get(Path(orig_name).suffix.lower()) or mime
+        self.send_json(SARVAM.detect_machine_from_image(img_bytes, safe_mime))
+
+    # --- Existing Diary AI Endpoints (all routed through SARVAM!) ---
 
     def handle_ai_streak_brief(self) -> None:
         body = self.read_json()
-        lang_key = str(body.get("language") or "en-IN")
-        lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
+        lang = str(body.get("language") or "en-IN")
         with_audio = bool(body.get("with_audio", True))
-        client = require_client()
+        cfg = LANGUAGE_CONFIG.get(lang, LANGUAGE_CONFIG["en-IN"])
         data = load_data()
         completed = completed_sessions(data)
         streaks = compute_streaks(data, completed)
@@ -1456,409 +1823,129 @@ class DiaryHandler(BaseHTTPRequestHandler):
         info = streaks[mode]
         nick = data["profile"].get("nickname") or "champ"
         prompt = (
-            f"You are the user's personal gym streak narrator. {lang_cfg['instruction']}\n"
-            f"User: {nick}. Mode: {mode}. Streak: {info['streak']} ({info['status']}). "
-            f"Best: {info['best']}. Total workouts: {len(completed)}. "
-            f"Workouts this week: {streaks['weekly']['workouts_this_week']}. "
-            f"Freezes available: {streaks['weekly']['freezes_available']}.\n"
-            "Write 1–2 punchy, motivating spoken sentences tailored to this exact streak status. "
-            "No bullet lists, no markdown, no pre-made workout plans."
+            f"Personal gym streak narrator. {cfg['instruction']}\n"
+            f"User: {nick}. Mode: {mode}. Streak: {info['streak']} ({info['status']}), Best: {info['best']}. "
+            f"Total workouts: {len(completed)}. Freezes: {streaks['weekly']['freezes_available']}.\n"
+            "Write 1–2 punchy spoken sentences. No markdown, no preset workout plans."
         )
-        resp = client.chat.completions_v2(
-            model="sarvam-105b-conversations",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.7,
-            max_tokens=160,
-        )
-        text = (resp.choices[0].message.content or "").strip()
-        out: dict[str, Any] = {"text": text, "language": lang_key}
-        if with_audio and text:
-            out["tts"] = synthesize_tts(text, lang_key)
-        self.send_json(out)
-
-    def handle_ai_detect_station(self) -> None:
-        ct = self.headers.get("Content-Type", "")
-        length = int(self.headers.get("Content-Length", "0"))
-        if "multipart/form-data" not in ct or length <= 0:
-            raise ValueError("Please attach a gym machine photo.")
-        if length > MAX_UPLOAD_BYTES:
-            raise ValueError("Image too large (max 12 MB).")
-        _, files = parse_multipart(ct, self.rfile.read(length))
-        entry = files.get("photo") or (next(iter(files.values())) if files else None)
-        if not entry:
-            raise ValueError("No photo found.")
-        img_bytes, orig_name, mime = entry
-        ext = Path(orig_name).suffix.lower()
-        safe_mime = ALLOWED_IMAGE_EXTS.get(ext) or (mime if mime.startswith("image/") else "image/jpeg")
-        encoded = base64.b64encode(img_bytes).decode("utf-8")
-
-        client = require_client()
-        resp = client.chat.completions_v2(
-            model="gemma4",
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Identify the gym machine or exercise equipment in this image. "
-                                "Return ONLY a JSON object with keys: "
-                                '{"name": string (short machine name like "Leg Press", "Bench Press", "Treadmill"), '
-                                '"number": string (machine number if visible on a label, else ""), '
-                                '"mode": "strength" | "cardio", '
-                                '"confidence": "high" | "medium" | "low"}. '
-                                "No markdown fences."
-                            ),
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{safe_mime};base64,{encoded}"},
-                        },
-                    ],
-                }
-            ],
-            temperature=0.1,
-            max_tokens=200,
-        )
-        parsed = extract_json_object(resp.choices[0].message.content or "{}")
-        mode = str(parsed.get("mode") or "strength").lower()
-        if mode not in ("strength", "cardio"):
-            mode = "strength"
-        self.send_json({
-            "name": str(parsed.get("name") or "").strip()[:60],
-            "number": str(parsed.get("number") or "").strip()[:12].lstrip("#"),
-            "mode": mode,
-            "confidence": str(parsed.get("confidence") or "medium"),
-        })
-
-    def handle_ai_quick_log(self) -> None:
-        body = self.read_json()
-        text = str(body.get("text") or "").strip()
-        lang_key = str(body.get("language") or "en-IN")
-        auto_save = bool(body.get("auto_save", True))
-        with_audio = bool(body.get("with_audio", False))
-        if not text:
-            raise ValueError("Please type or speak what you logged.")
-        data = load_data()
-        stations = data.get("stations", [])
-        if not stations:
-            raise ValueError("Add at least one gym station before using AI Quick Log.")
-
-        station_lines = "\n".join(
-            f'- id="{s["id"]}", number="{s.get("number", "")}", name="{s["name"]}", mode="{s["mode"]}"'
-            for s in stations if not s.get("archived")
-        ) or "\n".join(
-            f'- id="{s["id"]}", number="{s.get("number", "")}", name="{s["name"]}", mode="{s["mode"]}"'
-            for s in stations
-        )
-        system_prompt = (
-            "You parse gym workout logs from natural language (English, Hindi, Hinglish, Tamil, Telugu, Kannada, etc.) "
-            "and match them ONLY to the user's existing gym stations below.\n"
-            f"STATIONS:\n{station_lines}\n\n"
-            "Return ONLY a JSON object with this exact schema:\n"
-            "{\n"
-            '  "entries": [\n'
-            '    {"station_id": string, "sets": int, "reps": int, "weight": number, "additional_weight": number, '
-            '"duration_min": number, "calories": number, "note": string}\n'
-            "  ],\n"
-            '  "confirmation": string\n'
-            "}\n"
-            "Rules:\n"
-            "- Match stations by name, synonym, or machine number (e.g., 'leg press 12' or 'machine 12' matches number='12').\n"
-            "- Only use station_id values from the list above.\n"
-            "- For strength stations, fill sets (default 1), reps (default 1), weight (kg, default 0), additional_weight (default 0).\n"
-            "- For cardio stations, fill duration_min, additional_weight (default 0), calories (default 0).\n"
-            "- confirmation should be one crisp spoken sentence summarizing what was logged."
-        )
-        client = require_client()
-        resp = client.chat.completions_v2(
-            model="sarvam-105b",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": text},
-            ],
-            response_format={"type": "json_object"},
-            reasoning_effort="none",
-            temperature=0.0,
-            max_tokens=500,
-        )
-        parsed = extract_json_object(resp.choices[0].message.content or "{}")
-        raw_entries = parsed.get("entries") or []
-        confirmation = str(parsed.get("confirmation") or "Logged!").strip()
-
-        enriched_entries = []
-        for item in raw_entries:
-            st = find_station(data, str(item.get("station_id") or ""))
-            if not st:
-                continue
-            item_copy = dict(item)
-            item_copy["mode"] = st.get("mode", "strength")
-            enriched_entries.append(enrich_entry(item_copy, st))
-
-        if not enriched_entries:
-            raise ValueError("Couldn't match that to any of your gym stations. Try naming the machine or #number.")
-
-        if auto_save:
-            session = find_active_session(data)
-            if not session:
-                session = {
-                    "id": uuid.uuid4().hex[:10],
-                    "date": today_date().isoformat(),
-                    "started_at": now_iso(),
-                    "ended_at": None,
-                    "duration_sec": 0,
-                    "paused_sec": 0,
-                    "is_active": True,
-                    "is_paused": False,
-                    "paused_at": None,
-                    "retroactive": False,
-                    "note": "",
-                    "entries": [],
-                }
-                data["sessions"].append(session)
-            session.setdefault("entries", []).extend(enriched_entries)
-            save_data(data)
-
-        out = build_state_payload(data)
-        out["quick_log"] = {
-            "entries": enriched_entries,
-            "confirmation": confirmation,
-            "saved": auto_save,
-        }
-        if with_audio and confirmation:
-            try:
-                out["tts"] = synthesize_tts(confirmation, lang_key)
-            except Exception:
-                pass
+        res = SARVAM.chat_text([{"role": "user", "content": prompt}], model=CONV_MODEL, temperature=0.7, max_tokens=160)
+        out: dict[str, Any] = {"text": res["text"], "language": lang}
+        if with_audio and res["text"]:
+            out["tts"] = SARVAM.synthesize_speech(res["text"], language=lang)
         self.send_json(out)
 
     def handle_ai_session_recap(self) -> None:
         body = self.read_json()
-        session_id = str(body.get("session_id") or "").strip()
-        lang_key = str(body.get("language") or "en-IN")
+        sid = str(body.get("session_id") or "").strip()
+        lang = str(body.get("language") or "en-IN")
         with_audio = bool(body.get("with_audio", False))
-        lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
-
+        cfg = LANGUAGE_CONFIG.get(lang, LANGUAGE_CONFIG["en-IN"])
         data = load_data()
-        target = next((s for s in data["sessions"] if s.get("id") == session_id), None)
+        target = next((s for s in data["sessions"] if s.get("id") == sid), None)
         if not target:
             raise ValueError("Session not found.")
         summ = summarize_session(target)
-        lines = []
-        for e in summ["entries"]:
-            if e["mode"] == "cardio":
-                lines.append(f"- {e['station_name']}: {e['duration_min']} min, {e['calories']} cal, {e['points']} pts")
-            else:
-                lines.append(f"- {e['station_name']}: {e['sets']}x{e['reps']} @ {e['weight']}kg (+{e['additional_weight']}kg), 1RM {e['e1rm']}kg, {e['points']} pts")
-
-        client = require_client()
+        lines = [
+            f"- {e['station_name']}: {e['duration_min']}m {e['calories']}cal {e['points']}pts"
+            if e["mode"] == "cardio"
+            else f"- {e['station_name']}: {e['sets']}x{e['reps']} @ {e['weight']}kg (+{e['additional_weight']}kg) 1RM={e['e1rm']}kg"
+            for e in summ["entries"]
+        ]
         prompt = (
-            f"Give a sharp, encouraging 2–3 sentence post-workout recap grounded ONLY in this session data. "
-            f"{lang_cfg['instruction']} Highlight standout numbers, Strength vs Cardio balance, and total points. "
-            "No markdown bullets, no pre-made workout plans.\n"
-            f"Date: {summ['date']} | Duration: {round(summ['duration_sec']/60, 1)} min | "
-            f"Total Points: {summ['total_points']} (Strength {summ['strength_pct']}% / Cardio {summ['cardio_pct']}%) | "
-            f"Total Sets: {summ['total_sets']}\nExercises:\n" + "\n".join(lines)
+            f"Give a crisp 2–3 sentence post-workout recap grounded ONLY in this session. {cfg['instruction']} "
+            f"Date: {summ['date']} | Duration: {round(summ['duration_sec']/60,1)}m | Points: {summ['total_points']} "
+            f"(Strength {summ['strength_pct']}% / Cardio {summ['cardio_pct']}%) | Sets: {summ['total_sets']}.\n"
+            + "\n".join(lines)
         )
-        resp = client.chat.completions_v2(
-            model="sarvam-105b-conversations",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.65,
-            max_tokens=220,
-        )
-        text = (resp.choices[0].message.content or "").strip()
-        out: dict[str, Any] = {"text": text, "language": lang_key}
-        if with_audio and text:
-            out["tts"] = synthesize_tts(text, lang_key)
+        res = SARVAM.chat_text([{"role": "user", "content": prompt}], model=CONV_MODEL, temperature=0.6, max_tokens=220, use_cache=True, cache_prefix="recap")
+        out: dict[str, Any] = {"text": res["text"], "language": lang, "cached": res["cached"]}
+        if with_audio and res["text"]:
+            out["tts"] = SARVAM.synthesize_speech(res["text"], language=lang)
         self.send_json(out)
 
     def handle_ai_analyze_insights(self) -> None:
         body = self.read_json()
-        lang_key = str(body.get("language") or "en-IN")
-        lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
+        lang = str(body.get("language") or "en-IN")
+        cfg = LANGUAGE_CONFIG.get(lang, LANGUAGE_CONFIG["en-IN"])
         data = load_data()
         completed = completed_sessions(data)
         if not completed:
-            raise ValueError("Log at least one completed workout before analyzing progress.")
+            raise ValueError("Log at least one workout first.")
         insights = compute_insights(data, completed)
         streaks = compute_streaks(data, completed)
         ov = insights["overall"]
-        pbs_txt = "\n".join(
-            f"- {p['name']} ({p['mode']}, {p['sessions']} sessions): PB={p['pb']} | deltas={p['deltas']}"
-            for p in insights["station_pbs"][:12]
-        )
-        recent_pts = [f"{p['date']}: {p['total_points']} pts (idx {p['normalized_index']})" for p in insights["points_history"][-8:]]
+        pbs = "\n".join(f"- {p['name']} ({p['progression_status']}): PB={p['pb']}" for p in insights["station_pbs"][:10])
         prompt = (
-            f"Analyze this person's real gym diary progress in 3–5 crisp sentences or short bullets. "
-            f"{lang_cfg['instruction']} Mention momentum, consistency, strongest improving machine, and one clear data-backed observation. "
-            "Do NOT generate generic pre-made workout plans.\n"
-            f"Totals: {ov['total_workouts']} workouts, {ov['total_weight_moved']} kg moved, "
-            f"{round(ov['total_time_sec']/3600, 1)} hrs in gym, {ov['avg_workouts_per_week']} workouts/week.\n"
-            f"Weekly streak: {streaks['weekly']['streak']}w ({streaks['weekly']['status']}), best {streaks['weekly']['best']}w.\n"
-            f"Recent points history: {', '.join(recent_pts)}\n"
-            f"Station PBs:\n{pbs_txt}"
+            f"Analyze this gym diary progress in 3–4 crisp sentences. {cfg['instruction']} No generic workout plans.\n"
+            f"Totals: {ov['total_workouts']} workouts, {ov['total_weight_moved']} kg moved, {ov['avg_workouts_per_week']}/wk.\n"
+            f"Streak: {streaks['weekly']['streak']}w ({streaks['weekly']['status']}), best {streaks['weekly']['best']}w.\n{pbs}"
         )
-        client = require_client()
-        resp = client.chat.completions_v2(
-            model="sarvam-105b",
-            messages=[{"role": "user", "content": prompt}],
-            reasoning_effort="none",
-            temperature=0.5,
-            max_tokens=320,
-        )
-        self.send_json({"text": (resp.choices[0].message.content or "").strip(), "language": lang_key})
+        res = SARVAM.chat_text([{"role": "user", "content": prompt}], model=CHAT_MODEL, temperature=0.5, max_tokens=300, use_cache=True, cache_prefix="ins")
+        self.send_json({"text": res["text"], "language": lang, "cached": res["cached"]})
 
     def handle_ai_station_insight(self) -> None:
         body = self.read_json()
         sid = str(body.get("station_id") or "").strip()
         tf = str(body.get("timeframe") or "all")
-        lang_key = str(body.get("language") or "en-IN")
-        lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
+        lang = str(body.get("language") or "en-IN")
+        cfg = LANGUAGE_CONFIG.get(lang, LANGUAGE_CONFIG["en-IN"])
         stats = compute_station_stats(load_data(), sid, tf)
         if not stats["series"]:
             raise ValueError("No logged history for this station in this timeframe.")
-        client = require_client()
-        st = stats["station"]
-        series_summary = json.dumps(stats["series"][-10:], ensure_ascii=False)
         prompt = (
-            f"Explain the user's progress trend on gym station '{st['name']}' ({st['mode']}) in 2–3 crisp sentences. "
-            f"{lang_cfg['instruction']} Reference exact PB numbers and recent % change. No pre-made plans.\n"
-            f"Timeframe: {tf} | PB: {json.dumps(stats['pb'])} | Deltas vs previous: {json.dumps(stats['deltas'])}\n"
-            f"Recent sessions: {series_summary}"
+            f"Explain the trend on '{stats['station']['name']}' ({stats['station']['mode']}) in 2–3 sentences. {cfg['instruction']} "
+            f"Status: {stats['progression']['status']}. PB: {json.dumps(stats['pb'])}. Deltas: {json.dumps(stats['deltas'])}. "
+            f"No preset plans."
         )
-        resp = client.chat.completions_v2(
-            model="sarvam-105b-conversations",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.5,
-            max_tokens=220,
-        )
-        self.send_json({"text": (resp.choices[0].message.content or "").strip(), "language": lang_key})
+        res = SARVAM.chat_text([{"role": "user", "content": prompt}], model=CONV_MODEL, temperature=0.5, max_tokens=200, use_cache=True, cache_prefix="st_ins")
+        self.send_json({"text": res["text"], "language": lang, "cached": res["cached"]})
 
     def handle_ai_caption_snap(self) -> None:
         ct = self.headers.get("Content-Type", "")
         length = int(self.headers.get("Content-Length", "0"))
-        if "multipart/form-data" not in ct or length <= 0:
-            raise ValueError("Please attach a gym photo.")
-        if length > MAX_UPLOAD_BYTES:
-            raise ValueError("Image too large (max 12 MB).")
+        if "multipart/form-data" not in ct or length <= 0 or length > MAX_UPLOAD_BYTES:
+            raise ValueError("Attach an image under 12 MB.")
         fields, files = parse_multipart(ct, self.rfile.read(length))
         entry = files.get("image") or (next(iter(files.values())) if files else None)
         if not entry:
             raise ValueError("No photo found.")
         img_bytes, orig_name, mime = entry
-        lang_key = fields.get("language", "en-IN")
-        lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
-        ext = Path(orig_name).suffix.lower()
-        safe_mime = ALLOWED_IMAGE_EXTS.get(ext) or (mime if mime.startswith("image/") else "image/jpeg")
-        encoded = base64.b64encode(img_bytes).decode("utf-8")
-
-        client = require_client()
-        resp = client.chat.completions_v2(
-            model="gemma4",
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                f"Write one short, punchy gym check-in caption (max 10 words, no hashtags, no quotes) for this photo. "
-                                f"{lang_cfg['instruction']}"
-                            ),
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{safe_mime};base64,{encoded}"},
-                        },
-                    ],
-                }
-            ],
-            temperature=0.7,
-            max_tokens=60,
-        )
-        cap = (resp.choices[0].message.content or "").strip().strip('"').strip("'")[:120]
-        self.send_json({"caption": cap})
+        safe_mime = ALLOWED_IMAGE_EXTS.get(Path(orig_name).suffix.lower()) or mime
+        self.send_json(SARVAM.caption_snap(img_bytes, safe_mime, fields.get("language", "en-IN")))
 
     def handle_ai_translate(self) -> None:
         body = self.read_json()
-        text = str(body.get("text") or "").strip()
-        target = str(body.get("target_language") or "hi-IN")
-        if not text:
-            raise ValueError("Text is required.")
-        client = require_client()
-        if target == "enhi":
-            resp = client.text.translate(
-                input=text[:1500],
-                source_language_code="auto",
-                target_language_code="hi-IN",
-                mode="code-mixed",
-                output_script="roman",
-                model="mayura:v1",
-            )
-        else:
-            lang_cfg = LANGUAGE_CONFIG.get(target, LANGUAGE_CONFIG["hi-IN"])
-            resp = client.text.translate(
-                input=text[:1500],
-                source_language_code="auto",
-                target_language_code=lang_cfg["tts_lang"],
-                model="mayura:v1",
-            )
-        translated = getattr(resp, "translated_text", "") or str(resp)
-        self.send_json({"translated_text": translated, "target_language": target})
+        self.send_json(SARVAM.translate_text(str(body.get("text") or ""), str(body.get("target_language") or "hi-IN")))
 
     def handle_coach(self) -> None:
         body = self.read_json()
         message = str(body.get("message") or "").strip()
-        lang_key = str(body.get("language") or "en-IN")
-        lang_cfg = LANGUAGE_CONFIG.get(lang_key, LANGUAGE_CONFIG["en-IN"])
+        lang = str(body.get("language") or "en-IN")
+        cfg = LANGUAGE_CONFIG.get(lang, LANGUAGE_CONFIG["en-IN"])
         if not message:
             raise ValueError("Message cannot be empty.")
-        client = require_client()
         data = load_data()
         completed = completed_sessions(data)
         streaks = compute_streaks(data, completed)
         insights = compute_insights(data, completed)
         ov = insights["overall"]
-        stations_list = [f"#{st.get('number') or '-'} {st['name']} ({st['mode']})" for st in data["stations"] if not st.get("archived")]
-        pbs_lines = [
-            f"{p['name']}: {p['pb'].get('max_e1rm', p['pb'].get('max_points'))}"
-            for p in insights["station_pbs"][:8]
-        ]
-        last_w = completed[0] if completed else None
-        last_summary = (
-            f"{last_w['date']}: {last_w['exercise_count']} stations, {last_w['total_sets']} sets, {last_w['total_points']} pts"
-            if last_w else "No completed workouts yet."
+        sys_msg = (
+            f"Concise personal gym diary assistant. Do NOT push preset workout plans. {cfg['instruction']}\n"
+            f"User: {data['profile'].get('nickname') or 'Lifter'} | Streak: {streaks['weekly']['streak']}w ({streaks['weekly']['status']})\n"
+            f"Workouts: {ov['total_workouts']} | Volume: {ov['total_weight_moved']} kg | Avg/wk: {ov['avg_workouts_per_week']}"
         )
-        system_prompt = (
-            "You are a concise, practical personal gym diary assistant. Do NOT push generic pre-made workout plans unless the user asks specifically. "
-            "Focus strictly on analyzing their own logged progress, stations, PRs, and consistency.\n"
-            f"{lang_cfg['instruction']}\n"
-            f"User: {data['profile'].get('nickname') or 'Lifter'}\n"
-            f"Weekly Streak: {streaks['weekly']['streak']} weeks ({streaks['weekly']['status']}) | Best: {streaks['weekly']['best']}w\n"
-            f"Totals: {ov['total_workouts']} workouts, {ov['total_weight_moved']} kg moved, {ov['avg_workouts_per_week']}/wk\n"
-            f"Last Workout: {last_summary}\n"
-            f"Station PBs: {', '.join(pbs_lines) if pbs_lines else 'None yet'}\n"
-            f"Active Stations: {', '.join(stations_list) if stations_list else 'None yet'}"
-        )
-        messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        msgs = [{"role": "system", "content": sys_msg}]
         for turn in data.get("chat", [])[-8:]:
             if turn.get("role") in ("user", "assistant") and turn.get("content"):
-                messages.append({"role": turn["role"], "content": turn["content"]})
-        messages.append({"role": "user", "content": message})
-        resp = client.chat.completions_v2(
-            model="sarvam-105b-conversations",
-            messages=messages,
-            temperature=0.6,
-            max_tokens=400,
-        )
-        reply = (resp.choices[0].message.content or "").strip()
+                msgs.append({"role": turn["role"], "content": turn["content"]})
+        msgs.append({"role": "user", "content": message})
+        res = SARVAM.chat_text(msgs, model=CONV_MODEL, temperature=0.6, max_tokens=360)
         ts = now_iso()
         data.setdefault("chat", []).append({"role": "user", "content": message, "ts": ts})
-        data["chat"].append({"role": "assistant", "content": reply, "ts": ts, "language": lang_key})
+        data["chat"].append({"role": "assistant", "content": res["text"], "ts": ts, "language": lang})
         save_data(data)
         payload = build_state_payload(data)
-        payload["reply"] = reply
+        payload["reply"] = res["text"]
         self.send_json(payload)
 
     def handle_clear_chat(self) -> None:
@@ -1869,41 +1956,23 @@ class DiaryHandler(BaseHTTPRequestHandler):
 
     def handle_tts(self) -> None:
         body = self.read_json()
-        text = str(body.get("text") or "").strip()
-        lang_key = str(body.get("language") or "en-IN")
-        if not text:
-            raise ValueError("Text is required.")
-        self.send_json(synthesize_tts(text, lang_key))
+        self.send_json(SARVAM.synthesize_speech(str(body.get("text") or ""), language=str(body.get("language") or "en-IN")))
 
     def handle_transcribe(self) -> None:
-        client = require_client()
-        length = int(self.headers.get("Content-Length", "0"))
         ct = self.headers.get("Content-Type", "")
+        length = int(self.headers.get("Content-Length", "0"))
         _, files = parse_multipart(ct, self.rfile.read(length))
         entry = files.get("audio") or (next(iter(files.values())) if files else None)
         if not entry:
             raise ValueError("No audio file found.")
-        audio_bytes, filename, mime = entry
-        codec = "webm"
-        lower = (filename + " " + mime).lower()
-        for c in ("wav", "mp3", "ogg", "mp4"):
-            if c in lower:
-                codec = c
-                break
-        resp = client.speech_to_text.transcribe(
-            file=(filename, io.BytesIO(audio_bytes), mime),
-            model="saaras:v4",
-            mode="codemix",
-            input_audio_codec=codec,
-        )
-        self.send_json({"transcript": (resp.transcript or "").strip()})
+        self.send_json(SARVAM.transcribe_audio(*entry))
 
 
 def main() -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), DiaryHandler)
-    print(f"Gym Training Diary running at http://127.0.0.1:{PORT}")
-    print(f"Local data file: {DATA_PATH}")
-    print(f"Optional Sarvam AI ready: {'yes' if CLIENT is not None else 'no'}")
+    server = ThreadingHTTPServer((HOST, PORT), DiaryHandler)
+    print(f"IronLog Gym Training Diary running at http://{HOST}:{PORT}")
+    print(f"Local data: {DATA_PATH} | Sarvam ready: {'yes' if SARVAM.is_configured() else 'no (offline-first)'}")
+    print(f"Password gate: {'yes' if APP_PASSWORD else 'no (local mode)'}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -22,9 +22,10 @@
           <button class="nav-btn active" data-tab="home">Home</button>
           <button class="nav-btn" data-tab="stations">Stations</button>
           <button class="nav-btn" data-tab="workout">Workout</button>
+          <button class="nav-btn" data-tab="library">Library</button>
           <button class="nav-btn" data-tab="insights">Insights</button>
-          <button class="nav-btn" data-tab="calc">1RM Calc</button>
-          <button class="nav-btn" data-tab="data">Backup &amp; More</button>
+          <button class="nav-btn" data-tab="calc">1RM</button>
+          <button class="nav-btn" data-tab="data">Settings</button>
         </nav>
       </div>
     </header>
@@ -92,6 +93,41 @@
           <button class="btn-ghost btn-sm" id="replayIntroBtn">Replay Intro Guide</button>
         </div>
         <div class="checklist" id="onboardingList"></div>
+      </div>
+
+      <!-- Feature 5: Daily Calorie Burn Target & Activity Split -->
+      <div class="card" id="calorieCard">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Daily Calorie Burn Target</div>
+            <div class="card-sub" id="calFormulaSub">Local estimate · no double-counting</div>
+          </div>
+          <label class="row small" style="cursor:pointer;gap:6px">
+            <input type="checkbox" id="restDayToggle" style="width:auto;min-height:auto" />
+            Rest Day
+          </label>
+        </div>
+        <div id="calRestBanner" class="ai-note" style="margin-top:0;margin-bottom:12px;border-color:rgba(98,200,255,0.45);background:rgba(98,200,255,0.08)"></div>
+        <div class="grid-4" style="margin-bottom:12px">
+          <div class="stat-tile"><div class="stat-label">Target</div><div class="stat-value" id="calTargetVal">500</div><div class="stat-sub">kcal active</div></div>
+          <div class="stat-tile"><div class="stat-label">Workouts</div><div class="stat-value lime" id="calWorkoutVal">0</div><div class="stat-sub" id="calWorkoutSub">cardio + est. strength</div></div>
+          <div class="stat-tile"><div class="stat-label">Steps</div><div class="stat-value ice" id="calStepsVal">0</div><div class="stat-sub" id="calStepsSub">kcal from steps</div></div>
+          <div class="stat-tile"><div class="stat-label">Remaining</div><div class="stat-value flame" id="calRemVal">500</div><div class="stat-sub" id="calPctSub">0% complete</div></div>
+        </div>
+        <div style="height:10px;background:var(--bg);border:1px solid var(--border);border-radius:999px;overflow:hidden;margin-bottom:12px">
+          <div id="calProgressBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--lime),#ffd166);transition:width .3s"></div>
+        </div>
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <div class="row" style="flex:1;min-width:220px">
+            <input id="todayStepsInput" type="number" min="0" max="150000" step="100" placeholder="Today's steps (e.g., 6000)" style="flex:1" />
+            <button id="saveStepsBtn" class="btn-sm btn-primary">Save Steps</button>
+          </div>
+          <label class="row small muted" style="cursor:pointer;gap:6px">
+            <input type="checkbox" id="nonWorkoutStepsCheck" checked style="width:auto;min-height:auto" />
+            Non-workout steps only (avoid treadmill overlap)
+          </label>
+        </div>
+        <div id="activitySplitWrap"></div>
       </div>
 
       <!-- Quick Overview Stats -->
@@ -180,10 +216,11 @@
       </div>
 
       <div class="ai-bar" id="workoutAiBar">
-        <span class="ai-tag">Sarvam Voice Log · 105B + Saaras</span>
-        <input id="quickLogInput" placeholder='Speak or type: "Leg press 12, 3x10 at 120 kg" or "20 min treadmill, 200 cal"' />
+        <span class="ai-tag">Voice Log · Preview First</span>
+        <input id="quickLogInput" placeholder='Try: "Bench press 60 kg, 10 reps", "Same weight, 8 reps", "Increase weight by 2.5 kg"' />
         <button type="button" id="quickLogMicBtn" class="btn-sm">Mic</button>
-        <button type="button" id="quickLogSendBtn" class="btn-primary btn-sm">AI Log</button>
+        <button type="button" id="quickLogSendBtn" class="btn-primary btn-sm">Parse</button>
+        <button type="button" id="repeatPrevSetBtn" class="btn-sm" title="One-tap repeat previous set">↺ Repeat Set</button>
       </div>
 
       <div id="workoutActiveState" style="display:none">
@@ -242,16 +279,108 @@
       </div>
     </section>
 
+    <!-- ==================== MACHINE LIBRARY & VOICE TUTORIALS ==================== -->
+    <section class="view" id="view-library">
+      <div class="section-head">
+        <div>
+          <h1 class="section-title">Machine Library &amp; Tutorials</h1>
+          <div class="section-sub">Identify machines, save personal seat settings, read cached guides in EN/HI/Hinglish &amp; listen offline.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">Lookup or Identify Equipment</div></div>
+        <div class="grid-2">
+          <div>
+            <label class="field-label">Pick Existing Station</label>
+            <select id="libStationSelect"><option value="">Or type a machine name...</option></select>
+          </div>
+          <div>
+            <label class="field-label">Machine Name</label>
+            <div class="row">
+              <input id="libMachineName" placeholder="e.g., Lat Pulldown, Leg Press" style="flex:1" />
+              <button id="libGenerateBtn" class="btn-primary btn-sm">Get Guide</button>
+            </div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <input id="libPhotoInput" type="file" accept="image/*" capture="environment" style="max-width:260px" />
+          <button id="libIdentifyBtn" class="btn-sm">✨ Identify Photo (OCR/Vision)</button>
+          <span class="small muted" id="libIdentifyStatus">Upload a label/photo or enter name manually.</span>
+        </div>
+      </div>
+
+      <div id="libDetailCard" class="card" style="display:none">
+        <div class="row-between" style="margin-bottom:10px">
+          <div>
+            <div class="section-title" style="font-size:20px" id="libDetailTitle">Machine</div>
+            <div class="small muted" id="libDetailMeta"></div>
+          </div>
+          <div class="row">
+            <div class="seg" id="libLangSeg">
+              <button data-llang="en-IN" class="active">EN</button>
+              <button data-llang="hi-IN">HI</button>
+              <button data-llang="enhi">Hinglish</button>
+            </div>
+            <button id="libRefreshBtn" class="btn-ghost btn-sm" title="Refresh from Sarvam AI">↻</button>
+          </div>
+        </div>
+
+        <div class="audio-bar">
+          <select id="libAudioSection" style="width:auto;min-height:36px;padding:4px 8px;font-size:12px">
+            <option value="setup">Section: Setup</option>
+            <option value="execution" selected>Section: Execution</option>
+            <option value="breathing">Section: Breathing</option>
+            <option value="mistakes">Section: Mistakes</option>
+          </select>
+          <button id="libPlayBtn" class="btn-primary btn-sm">▶ Listen</button>
+          <button id="libPauseBtn" class="btn-sm">⏸</button>
+          <button id="libReplayBtn" class="btn-sm">↺</button>
+          <select id="libSpeedSelect" style="width:auto;min-height:36px;padding:4px 8px;font-size:12px">
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+          </select>
+          <span class="small muted mono" id="libAudioStatus">Cache-first · offline ready</span>
+        </div>
+        <audio id="libAudioPlayer" hidden></audio>
+
+        <div id="libTutorialBody"></div>
+
+        <div class="tutorial-section" style="margin-top:12px">
+          <h4>Personal Seat Setting &amp; Notes (Saved Locally)</h4>
+          <div class="grid-2">
+            <input id="libSeatInput" placeholder="e.g., Seat 4, Pin 3, Backpad 2" />
+            <input id="libNotesInput" placeholder="Personal cues or reminders..." />
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="libSaveNotesBtn" class="btn-primary btn-sm">Save Personal Settings</button>
+            <button id="libDeleteBtn" class="btn-ghost btn-sm" style="color:#ff8e99">Remove from Library</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Saved Library</div>
+          <div class="card-sub" id="libCount">0 saved</div>
+        </div>
+        <div class="station-grid" id="libSavedGrid"></div>
+      </div>
+    </section>
+
     <!-- ==================== INSIGHTS & STATION STATS ==================== -->
     <section class="view" id="view-insights">
       <div class="section-head">
         <div>
           <h1 class="section-title">Insights &amp; Statistics</h1>
-          <div class="section-sub">Track points, personal bests, heatmap consistency, and full station history.</div>
+          <div class="section-sub">Points, personal bests, interactive muscle heatmap, progression detection &amp; station history.</div>
         </div>
         <div class="seg" id="insightsSubSeg">
-          <button data-sub="overview" class="active">Insights &amp; Analytics</button>
-          <button data-sub="station">Per-Station Stats</button>
+          <button data-sub="overview" class="active">Analytics</button>
+          <button data-sub="muscles">Muscle Heatmap</button>
+          <button data-sub="station">Per-Station</button>
         </div>
       </div>
 
@@ -330,6 +459,101 @@
             <div class="card-title">Personal Bests by Station</div>
           </div>
           <div class="table-wrap" id="pbsTableWrap"></div>
+        </div>
+      </div>
+
+      <div id="insightsMusclesPane" style="display:none">
+        <div class="card">
+          <div class="row-between" style="margin-bottom:14px">
+            <div>
+              <div class="card-title">Interactive Muscle Heatmap &amp; Balance</div>
+              <div class="card-sub">Recovery cues are estimates from your logged training history only.</div>
+            </div>
+            <div class="seg" id="muscleRangeSeg">
+              <button data-mr="today">Today</button>
+              <button data-mr="7d" class="active">7 Days</button>
+              <button data-mr="30d">30 Days</button>
+              <button data-mr="custom">Custom</button>
+            </div>
+          </div>
+          <div class="row" id="muscleCustomRow" style="display:none;margin-bottom:12px">
+            <input type="date" id="muscleStart" style="width:auto" />
+            <span class="muted">to</span>
+            <input type="date" id="muscleEnd" style="width:auto" />
+            <button id="muscleApplyCustomBtn" class="btn-sm btn-primary">Apply</button>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:14px">
+            <div class="stat-tile">
+              <div class="stat-label">Push vs Pull Balance</div>
+              <div class="breakdown-bar"><div class="bd-strength" id="balPushBar" style="width:50%"></div><div class="bd-cardio" id="balPullBar" style="width:50%"></div></div>
+              <div class="row-between small mono" id="balPushPullText"><span>Push 50%</span><span>Pull 50%</span></div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">Upper vs Lower Balance</div>
+              <div class="breakdown-bar"><div class="bd-strength" id="balUpperBar" style="width:50%"></div><div class="bd-cardio" id="balLowerBar" style="width:50%"></div></div>
+              <div class="row-between small mono" id="balUpperLowerText"><span>Upper 50%</span><span>Lower 50%</span></div>
+            </div>
+          </div>
+
+          <div class="grid-2" style="align-items:start">
+            <div class="body-maps">
+              <div class="body-card">
+                <div class="stat-label">Front</div>
+                <svg viewBox="0 0 180 360" id="svgBodyFront">
+                  <circle cx="90" cy="30" r="18" fill="#182028" stroke="#2a3542" stroke-width="1.5"/>
+                  <rect x="82" y="48" width="16" height="14" rx="4" fill="#182028"/>
+                  <path class="muscle-path" data-muscle="chest" d="M56,68 Q90,62 124,68 L120,104 Q90,112 60,104 Z"/>
+                  <path class="muscle-path" data-muscle="front_delts" d="M40,68 Q48,58 58,66 L56,94 L42,92 Z"/>
+                  <path class="muscle-path" data-muscle="front_delts" d="M140,68 Q132,58 122,66 L124,94 L138,92 Z"/>
+                  <path class="muscle-path" data-muscle="side_delts" d="M32,74 Q36,62 44,68 L42,98 L33,96 Z"/>
+                  <path class="muscle-path" data-muscle="side_delts" d="M148,74 Q144,62 136,68 L138,98 L147,96 Z"/>
+                  <path class="muscle-path" data-muscle="biceps" d="M34,100 L48,100 L46,144 L32,142 Z"/>
+                  <path class="muscle-path" data-muscle="biceps" d="M132,100 L146,100 L148,142 L134,144 Z"/>
+                  <path class="muscle-path" data-muscle="forearms" d="M26,148 L44,148 L38,200 L22,198 Z"/>
+                  <path class="muscle-path" data-muscle="forearms" d="M136,148 L154,148 L158,198 L142,200 Z"/>
+                  <path class="muscle-path" data-muscle="abs" d="M72,110 L108,110 L105,176 L75,176 Z"/>
+                  <path class="muscle-path" data-muscle="obliques" d="M58,112 L71,112 L74,174 L60,170 Z"/>
+                  <path class="muscle-path" data-muscle="obliques" d="M109,112 L122,112 L120,170 L106,174 Z"/>
+                  <path class="muscle-path" data-muscle="quads" d="M60,184 L88,184 L84,264 L56,260 Z"/>
+                  <path class="muscle-path" data-muscle="quads" d="M92,184 L120,184 L124,260 L96,264 Z"/>
+                  <path class="muscle-path" data-muscle="calves" d="M58,274 L82,274 L78,334 L62,334 Z"/>
+                  <path class="muscle-path" data-muscle="calves" d="M98,274 L122,274 L118,334 L102,334 Z"/>
+                </svg>
+              </div>
+              <div class="body-card">
+                <div class="stat-label">Back</div>
+                <svg viewBox="0 0 180 360" id="svgBodyBack">
+                  <circle cx="90" cy="30" r="18" fill="#182028" stroke="#2a3542" stroke-width="1.5"/>
+                  <path class="muscle-path" data-muscle="traps" d="M64,56 Q90,46 116,56 L108,82 L72,82 Z"/>
+                  <path class="muscle-path" data-muscle="rear_delts" d="M40,66 Q48,58 60,66 L58,92 L42,92 Z"/>
+                  <path class="muscle-path" data-muscle="rear_delts" d="M140,66 Q132,58 120,66 L122,92 L138,92 Z"/>
+                  <path class="muscle-path" data-muscle="side_delts" d="M32,74 Q36,62 42,68 L42,96 L33,94 Z"/>
+                  <path class="muscle-path" data-muscle="side_delts" d="M148,74 Q144,62 138,68 L138,96 L147,94 Z"/>
+                  <path class="muscle-path" data-muscle="upper_back" d="M60,82 L120,82 L116,112 L64,112 Z"/>
+                  <path class="muscle-path" data-muscle="lats" d="M54,102 L72,110 L74,154 L56,144 Z"/>
+                  <path class="muscle-path" data-muscle="lats" d="M126,102 L108,110 L106,154 L124,144 Z"/>
+                  <path class="muscle-path" data-muscle="lower_back" d="M74,126 L106,126 L104,174 L76,174 Z"/>
+                  <path class="muscle-path" data-muscle="triceps" d="M32,98 L48,98 L46,144 L30,140 Z"/>
+                  <path class="muscle-path" data-muscle="triceps" d="M132,98 L148,98 L150,140 L134,144 Z"/>
+                  <path class="muscle-path" data-muscle="forearms" d="M24,148 L44,148 L38,200 L22,198 Z"/>
+                  <path class="muscle-path" data-muscle="forearms" d="M136,148 L156,148 L158,198 L142,200 Z"/>
+                  <path class="muscle-path" data-muscle="glutes" d="M58,176 L90,176 L88,214 L56,210 Z"/>
+                  <path class="muscle-path" data-muscle="glutes" d="M90,176 L122,176 L124,210 L92,214 Z"/>
+                  <path class="muscle-path" data-muscle="hamstrings" d="M58,216 L88,216 L84,268 L58,266 Z"/>
+                  <path class="muscle-path" data-muscle="hamstrings" d="M92,216 L122,216 L122,266 L96,268 Z"/>
+                  <path class="muscle-path" data-muscle="calves" d="M58,276 L82,276 L78,336 L62,336 Z"/>
+                  <path class="muscle-path" data-muscle="calves" d="M98,276 L122,276 L118,336 L102,336 Z"/>
+                </svg>
+              </div>
+            </div>
+
+            <div class="stat-tile" id="muscleDetailBox">
+              <div class="stat-label">Tap any muscle</div>
+              <div style="font-size:14px;font-weight:700;margin-bottom:6px">Muscle Load Inspector</div>
+              <div class="small muted">Tap a muscle group on the front or back diagram to inspect sets, volume, last trained date, recent exercises, and recovery estimate.</div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -436,7 +660,7 @@
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-head"><div class="card-title">Profile &amp; Preferences</div></div>
+          <div class="card-head"><div class="card-title">Profile &amp; Body Metrics</div></div>
           <div class="field">
             <label class="field-label">Display Name / Nickname (Optional)</label>
             <div class="row">
@@ -444,17 +668,74 @@
               <button id="saveNicknameBtn" class="btn-primary">Save</button>
             </div>
           </div>
+          <div class="grid-3">
+            <div class="field">
+              <label class="field-label">Body Weight (kg)</label>
+              <input id="bodyWeightInput" type="number" min="25" max="300" step="0.5" />
+            </div>
+            <div class="field">
+              <label class="field-label">Daily Cal Target</label>
+              <input id="calTargetInput" type="number" min="50" max="5000" step="25" />
+            </div>
+            <div class="field">
+              <label class="field-label">Strength MET</label>
+              <input id="strengthMetInput" type="number" min="2" max="12" step="0.5" />
+            </div>
+          </div>
+          <button id="saveBodyMetricsBtn" class="btn-sm btn-primary" style="margin-bottom:12px">Save Body &amp; Target Metrics</button>
           <div class="field">
             <label class="field-label">Streak Freezes (Rest-Day Grace)</label>
             <div class="row">
               <input id="freezeBalanceInput" type="number" min="0" max="12" style="width:110px" />
               <button id="saveFreezeBalanceBtn">Update</button>
             </div>
-            <div class="small muted" style="margin-top:4px">Use a freeze from Home when resting for a week so momentum stays intact.</div>
           </div>
-          <div class="row" style="margin-top:12px">
-            <button id="settingsReplayIntroBtn">Replay Quick Intro Guide</button>
+          <div class="row" style="margin-top:10px">
+            <button id="settingsReplayIntroBtn">Replay Intro Guide</button>
             <button id="settingsShareBtn" class="btn-flame">Share Streak Card</button>
+          </div>
+        </div>
+
+        <div class="card" id="aiSettingsCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Sarvam AI Settings</div>
+              <div class="card-sub" id="aiStatusSub">Offline-first · optional AI only</div>
+            </div>
+            <label class="row small" style="cursor:pointer;gap:6px">
+              <input type="checkbox" id="aiEnabledToggle" style="width:auto;min-height:auto" />
+              Enable AI
+            </label>
+          </div>
+          <div class="field">
+            <label class="field-label">API Key (Stored Locally, Never Exported)</label>
+            <div class="row">
+              <input id="aiKeyInput" type="password" placeholder="Paste key (leave blank to keep env/saved)" style="flex:1" />
+              <button id="aiClearKeyBtn" class="btn-ghost btn-sm">Clear Key</button>
+            </div>
+            <div class="small muted mono" id="aiKeyMeta" style="margin-top:4px"></div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label">Preferred Language</label>
+              <select id="aiPrefLang"></select>
+            </div>
+            <div class="field">
+              <label class="field-label">Preferred Bulbul Voice</label>
+              <select id="aiPrefVoice"></select>
+            </div>
+          </div>
+          <label class="row small muted" style="cursor:pointer;gap:6px;margin-bottom:12px">
+            <input type="checkbox" id="aiDeviceFallbackCheck" style="width:auto;min-height:auto" />
+            Use browser device TTS as offline audio fallback
+          </label>
+          <div class="row">
+            <button id="aiSaveSettingsBtn" class="btn-primary btn-sm">Save AI Settings</button>
+            <button id="aiTestConnBtn" class="btn-sm">Test Connection</button>
+            <button id="aiClearCacheBtn" class="btn-sm">Clear AI Cache</button>
+          </div>
+          <div class="small muted" style="margin-top:10px;line-height:1.45">
+            Privacy note: All workout logs, stations, and cached guides stay on this device. Only the specific snippet you ask AI to parse, translate, identify, or narrate leaves the device when you trigger an AI action.
           </div>
         </div>
 
@@ -521,9 +802,10 @@
     <button class="bnav-btn active" data-tab="home"><span class="ico">🏠</span>Home</button>
     <button class="bnav-btn" data-tab="stations"><span class="ico">⚙️</span>Stations</button>
     <button class="bnav-btn" data-tab="workout"><span class="ico">⏱️</span>Workout</button>
+    <button class="bnav-btn" data-tab="library"><span class="ico">📖</span>Library</button>
     <button class="bnav-btn" data-tab="insights"><span class="ico">📈</span>Insights</button>
     <button class="bnav-btn" data-tab="calc"><span class="ico">🧮</span>1RM</button>
-    <button class="bnav-btn" data-tab="data"><span class="ico">💾</span>Data</button>
+    <button class="bnav-btn" data-tab="data"><span class="ico">💾</span>More</button>
   </nav>
 
   <!-- ==================== MODALS ==================== -->
@@ -563,12 +845,20 @@
             <input id="stNumber" placeholder="e.g., 12" />
           </div>
           <div class="field">
-            <label class="field-label">Tracking Mode</label>
-            <select id="stMode">
-              <option value="strength">Strength (Sets, Reps, Weight)</option>
-              <option value="cardio">Cardio (Duration, Weight, Cal)</option>
-            </select>
+            <label class="field-label">Weight Increment (kg)</label>
+            <input id="stIncrement" type="number" step="0.25" min="0.25" value="2.5" />
           </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Tracking Mode</label>
+          <select id="stMode">
+            <option value="strength">Strength (Sets, Reps, Weight, RPE)</option>
+            <option value="cardio">Cardio (Duration, Weight, Cal)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label">Muscle Mapping (tap: Primary → Secondary → Off)</label>
+          <div class="muscle-chips" id="stMuscleChips"></div>
         </div>
         <div class="field">
           <label class="field-label">Station Photo (Optional)</label>
@@ -631,6 +921,37 @@
       <div class="row" style="margin-top:10px">
         <button id="summaryShareBtn" class="btn-flame" style="flex:1">Share Story Card</button>
         <button id="summaryDoneBtn" class="btn-primary" style="flex:1">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Voice Log Confirm / Edit / Cancel Preview Modal -->
+  <div class="modal-backdrop" id="voiceConfirmModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">Confirm Voice Log</div>
+        <button class="btn-ghost btn-sm" id="vcCancelTop">Cancel</button>
+      </div>
+      <div class="transcript-box" id="vcTranscript"></div>
+      <div class="modal-warn" id="vcAmbiguityWarn" style="display:none"></div>
+      <div class="field">
+        <label class="field-label">Station</label>
+        <select id="vcStation"></select>
+      </div>
+      <div id="vcStrengthFields" class="grid-4">
+        <div class="field"><label class="field-label">Sets</label><input id="vcSets" type="number" min="1" value="1" /></div>
+        <div class="field"><label class="field-label">Reps</label><input id="vcReps" type="number" min="1" value="10" /></div>
+        <div class="field"><label class="field-label">Weight</label><input id="vcWeight" type="number" step="0.5" min="0" /></div>
+        <div class="field"><label class="field-label">RPE</label><input id="vcRpe" type="number" step="0.5" min="1" max="10" placeholder="opt" /></div>
+      </div>
+      <div id="vcCardioFields" class="grid-3" style="display:none">
+        <div class="field"><label class="field-label">Min</label><input id="vcDur" type="number" step="1" min="1" /></div>
+        <div class="field"><label class="field-label">Add kg</label><input id="vcAdd" type="number" step="0.5" min="0" value="0" /></div>
+        <div class="field"><label class="field-label">Cal</label><input id="vcCal" type="number" step="5" min="0" /></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="vcConfirmBtn" class="btn-primary" style="flex:1">Confirm &amp; Log</button>
+        <button id="vcCancelBtn" style="flex:0.6">Cancel</button>
       </div>
     </div>
   </div>
