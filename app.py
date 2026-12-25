@@ -51,6 +51,7 @@ DATA_PATH = DATA_DIR / "data.json"
 INDEX_PATH = BASE_DIR / "index.html"
 STYLES_PATH = BASE_DIR / "styles.css"
 APP_JS_PATH = BASE_DIR / "app.js"
+LOCAL_ADAPTER_PATH = BASE_DIR / "local_adapter.js"
 UPLOADS_DIR = DATA_DIR / "uploads"
 AI_AUDIO_DIR = UPLOADS_DIR / "ai_audio"
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -174,7 +175,8 @@ def default_data() -> dict[str, Any]:
             "streak_mode": "weekly",
             "freezes_available": 2,
             "body_weight_kg": 70.0,
-            "daily_cal_target": 500.0,
+            "height_cm": 170.0,
+            "daily_cal_target": 450.0,
             "strength_met": 5.0,
             "ai_settings": {
                 "enabled": True,
@@ -985,6 +987,9 @@ class DiaryHandler(BaseHTTPRequestHandler):
         if path == "/app.js":
             self.send_bytes(APP_JS_PATH.read_bytes(), "application/javascript; charset=utf-8")
             return
+        if path == "/local_adapter.js":
+            self.send_bytes(LOCAL_ADAPTER_PATH.read_bytes(), "application/javascript; charset=utf-8")
+            return
         if path == "/api/state":
             self.send_json(build_state_payload(load_data()))
             return
@@ -1166,20 +1171,26 @@ class DiaryHandler(BaseHTTPRequestHandler):
         if body.get("streak_mode") in ("weekly", "daily"):
             prof["streak_mode"] = body["streak_mode"]
         if "freezes_available" in body:
-            prof["freezes_available"] = max(0, min(12, safe_int(body["freezes_available"], 2)))
+            prof["freezes_available"] = max(0, min(30, safe_int(body["freezes_available"], 2)))
         if "body_weight_kg" in body:
             bw = safe_float(body["body_weight_kg"], -1)
-            if bw < 25 or bw > 300:
-                raise ValueError("Body weight must be between 25 and 300 kg.")
+            if bw < 1 or bw > 300:
+                raise ValueError("Body weight must be between 1 and 300 kg.")
             prof["body_weight_kg"] = round(bw, 1)
+        if "height_cm" in body:
+            ht = safe_float(body["height_cm"], -1)
+            if ht < 80 or ht > 260:
+                raise ValueError("Height must be between 80 and 260 cm.")
+            prof["height_cm"] = round(ht, 1)
         if "daily_cal_target" in body:
             tgt = safe_float(body["daily_cal_target"], -1)
-            if tgt < 50 or tgt > 5000:
-                raise ValueError("Daily calorie target must be between 50 and 5000 kcal.")
+            if tgt <= 0 or tgt > 10000:
+                raise ValueError("Daily calorie target must be greater than 0 (up to 10000 kcal).")
             prof["daily_cal_target"] = round(tgt, 0)
         if "strength_met" in body:
             met = safe_float(body["strength_met"], 5.0)
-            prof["strength_met"] = round(max(2.0, min(12.0, met)), 1)
+            prof["strength_met"] = round(max(1.0, min(15.0, met)), 1)
+        prof["updatedAt"] = now_iso()
         save_data(data)
         self.send_json(build_state_payload(data))
 
@@ -1521,16 +1532,36 @@ class DiaryHandler(BaseHTTPRequestHandler):
 
         data = load_data()
         for coll in ("stations", "sessions", "snaps", "machine_library"):
-            existing_ids = {x.get("id") for x in data[coll] if isinstance(x, dict)}
+            merged_map: dict[str, dict[str, Any]] = {
+                x["id"]: x for x in data[coll] if isinstance(x, dict) and x.get("id")
+            }
             for item in migrated[coll]:
-                if isinstance(item, dict) and item.get("id") and item["id"] not in existing_ids:
-                    data[coll].append(item)
-                    existing_ids.add(item["id"])
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                iid = item["id"]
+                if iid not in merged_map:
+                    merged_map[iid] = item
+                else:
+                    inc_ts = str(item.get("updatedAt") or item.get("updated_at") or item.get("ts") or "")
+                    cur_ts = str(merged_map[iid].get("updatedAt") or merged_map[iid].get("updated_at") or merged_map[iid].get("ts") or "")
+                    if inc_ts and (not cur_ts or inc_ts > cur_ts):
+                        merged_map[iid] = item
+            data[coll] = list(merged_map.values())
+
         data["frozen_weeks"] = sorted(set(data["frozen_weeks"]) | set(migrated["frozen_weeks"]))
         for d_iso, entry in (migrated.get("daily_activity") or {}).items():
             data.setdefault("daily_activity", {}).setdefault(d_iso, entry)
         for sid, snap in (migrated.get("progression_snapshots") or {}).items():
             data.setdefault("progression_snapshots", {}).setdefault(sid, snap)
+
+        inc_prof = migrated.get("profile") or {}
+        inc_ts = str(inc_prof.get("updatedAt") or "")
+        cur_ts = str(data["profile"].get("updatedAt") or "")
+        if inc_ts and (not cur_ts or inc_ts > cur_ts):
+            for k in ("body_weight_kg", "height_cm", "daily_cal_target", "strength_met", "freezes_available"):
+                if k in inc_prof:
+                    data["profile"][k] = inc_prof[k]
+            data["profile"]["updatedAt"] = inc_ts
         save_data(data)
         self.send_json(build_state_payload(data))
 

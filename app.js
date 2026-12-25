@@ -99,13 +99,101 @@ function playAudioB64(tts) {
   p.play().catch(() => {});
 }
 
+function sanitizeNum(raw, min, max, fallback) {
+  if (raw === "" || raw === null || raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function compressImageFile(file, maxWidth = 1080, quality = 0.8) {
+  return new Promise((resolve) => {
+    if (!file || !file.type || !file.type.startsWith("image/")) return resolve(file);
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let w = img.width, h = img.height;
+      if (w > maxWidth) { h = Math.round((h * maxWidth) / w); w = maxWidth; }
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      c.toBlob((blob) => {
+        if (!blob) return resolve(file);
+        const name = (file.name || "photo.jpg").replace(/\.[^.]+$/, "") + ".jpg";
+        resolve(new File([blob], name, { type: "image/jpeg" }));
+      }, "image/jpeg", quality);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
+const GYM_QUOTES = [
+  ["The iron never lies. Every rep you earn compounds.", "IronLog Mindset"],
+  ["Discipline is doing what needs to be done, even when you don't feel like doing it.", "Daily Consistency"],
+  ["Show up on the low-energy days. Those are the ones that build the streak.", "Resolution 02"],
+  ["Strength doesn't come from what you can do. It comes from overcoming what you thought you couldn't.", "Rikki Rogers"],
+  ["You don't have to be extreme, just consistent.", "Training Diary"],
+  ["Sore today, stronger next week. Keep the flame lit.", "IronLog"],
+  ["Small 2.5 kg jumps turn into massive PRs over a year.", "Progressive Overload"],
+];
+let quoteIdx = Math.floor(Date.now() / 86400000) % GYM_QUOTES.length;
+function renderQuote() {
+  const q = GYM_QUOTES[quoteIdx % GYM_QUOTES.length];
+  if ($("quoteText")) $("quoteText").textContent = `"${q[0]}"`;
+  if ($("quoteAuthor")) $("quoteAuthor").textContent = `— ${q[1]}`;
+}
+if ($("nextQuoteBtn")) {
+  $("nextQuoteBtn").addEventListener("click", () => { quoteIdx = (quoteIdx + 1) % GYM_QUOTES.length; renderQuote(); });
+}
+renderQuote();
+
+const LANG_TTS_MAP = { "en-IN": "en-IN", enhi: "hi-IN", "hi-IN": "hi-IN", "ta-IN": "ta-IN", "te-IN": "te-IN", "kn-IN": "kn-IN" };
+function populateVoiceDropdown(langKey, preferredVoice) {
+  const voices = state?.ai?.voices || [];
+  const ttsLang = LANG_TTS_MAP[langKey] || "en-IN";
+  const filtered = voices.filter((v) => v.lang === ttsLang);
+  const list = filtered.length ? filtered : voices;
+  const sel = $("aiPrefVoice");
+  if (!sel) return;
+  const activeVoice = list.some((v) => v.id === preferredVoice) ? preferredVoice : (list[0]?.id || "");
+  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}" ${v.id === activeVoice ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+}
+
 function speakDeviceFallback(text, lang = "en-IN", rate = 1) {
-  if (!("speechSynthesis" in window)) return false;
-  window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang === "enhi" ? "en-IN" : lang;
-  u.rate = rate;
-  window.speechSynthesis.speak(u);
+  if (!("speechSynthesis" in window) || !text) return false;
+  const synth = window.speechSynthesis;
+  const bcp = lang === "enhi" ? "en-IN" : lang;
+  const doSpeak = () => {
+    try {
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = bcp;
+      u.rate = rate;
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      if (voices.length > 0) {
+        const match = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(bcp.slice(0, 2).toLowerCase()));
+        if (match) u.voice = match;
+      }
+      // If getVoices() is empty, omit u.voice and rely on browser default utterance
+      synth.speak(u);
+    } catch (_) {}
+  };
+  const voices = synth.getVoices ? synth.getVoices() : [];
+  if (voices.length === 0 && "onvoiceschanged" in synth) {
+    let fired = false;
+    synth.onvoiceschanged = () => {
+      if (fired) return;
+      fired = true;
+      synth.onvoiceschanged = null;
+      doSpeak();
+    };
+    setTimeout(() => { if (!fired) { fired = true; synth.onvoiceschanged = null; doSpeak(); } }, 250);
+  } else {
+    doSpeak();
+  }
   return true;
 }
 
@@ -120,7 +208,7 @@ async function speakText(text, lang = selectedAiLang, btn = null) {
     if (state?.ai?.device_tts_fallback && speakDeviceFallback(text, lang)) {
       showToast("Offline: playing with device TTS");
     } else {
-      showToast(err.message, true);
+      showToast(err?.message || "TTS unavailable", true);
     }
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = old; }
@@ -198,7 +286,6 @@ function render(next) {
   }
   const nick = (state.profile.nickname || "").trim();
   $("headerTitle").textContent = nick ? `${nick}'s IronLog` : "IronLog";
-  $("homeGreeting").textContent = nick ? `Hey ${nick}, ready to train?` : "Ready to train";
 
   const gl = $("globalLangSelect");
   if (gl) {
@@ -207,13 +294,41 @@ function render(next) {
       `<option value="${esc(l.code)}" ${l.code === selectedAiLang ? "selected" : ""}>🌐 ${esc(l.label)}</option>`
     ).join("");
   }
-  if ($("streakBriefBtn")) $("streakBriefBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
-  if ($("analyzeInsightsBtn")) $("analyzeInsightsBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
-  if ($("detectStationBtn")) $("detectStationBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+  const hasWorkouts = (state.dashboard?.total_workouts || 0) > 0;
+  const hasActive = Boolean(state.active_session);
+  if ($("streakBriefBtn")) {
+    $("streakBriefBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+    $("streakBriefBtn").disabled = !hasWorkouts;
+    $("streakBriefBtn").title = hasWorkouts ? "Hear Sarvam AI spoken streak readout" : "Log at least one workout first";
+  }
+  if ($("analyzeInsightsBtn")) {
+    $("analyzeInsightsBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+    $("analyzeInsightsBtn").disabled = !hasWorkouts;
+    $("analyzeInsightsBtn").title = hasWorkouts ? "Analyze your logged progress" : "Log at least one workout first";
+  }
+  if ($("openAssistantBtn")) $("openAssistantBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+  if ($("detectStationBtn")) {
+    $("detectStationBtn").style.display = "inline-flex";
+    $("detectStationBtn").title = state.ai?.ready ? "Auto-detect machine from photo" : "Enable AI in Settings to auto-detect";
+  }
   if ($("autoCaptionSnapBtn")) $("autoCaptionSnapBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
-  if ($("quickLogMicBtn")) $("quickLogMicBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
-  if ($("quickLogSendBtn")) $("quickLogSendBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
-  if ($("quickLogInput")) $("quickLogInput").style.display = state.ai?.ready ? "block" : "none";
+  if ($("quickLogMicBtn")) {
+    $("quickLogMicBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+    $("quickLogMicBtn").disabled = !hasActive;
+  }
+  if ($("quickLogSendBtn")) {
+    $("quickLogSendBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+    $("quickLogSendBtn").disabled = !hasActive;
+  }
+  if ($("quickLogInput")) {
+    $("quickLogInput").style.display = state.ai?.ready ? "block" : "none";
+    $("quickLogInput").disabled = !hasActive;
+  }
+  if ($("libIdentifyBtn")) {
+    const hasPhoto = Boolean($("libPhotoInput")?.files?.length);
+    $("libIdentifyBtn").disabled = !hasPhoto;
+    $("libIdentifyBtn").title = hasPhoto ? "Identify machine from photo" : "Select a machine photo first";
+  }
 
   renderHome();
   renderDailyCalories();
@@ -231,10 +346,30 @@ function render(next) {
   }
 }
 
-$("globalLangSelect").addEventListener("change", (e) => {
-  selectedAiLang = e.target.value;
+async function setUnifiedAiLanguage(langCode, persistRemote = true) {
+  selectedAiLang = langCode;
   localStorage.setItem("diary_lang", selectedAiLang);
-  renderDataView();
+  if ($("globalLangSelect")) $("globalLangSelect").value = selectedAiLang;
+  if ($("settingsLangSelect")) $("settingsLangSelect").value = selectedAiLang;
+  populateVoiceDropdown(selectedAiLang, $("aiPrefVoice")?.value);
+  if (persistRemote && state) {
+    try {
+      const matchedVoice = $("aiPrefVoice")?.value;
+      const res = await api("/api/ai/settings", {
+        preferred_language: selectedAiLang,
+        ...(matchedVoice ? { preferred_voice: matchedVoice } : {}),
+      });
+      render(res);
+    } catch (_) {
+      renderDataView();
+    }
+  } else {
+    renderDataView();
+  }
+}
+
+$("globalLangSelect").addEventListener("change", (e) => {
+  setUnifiedAiLanguage(e.target.value, true);
   showToast(`AI language: ${e.target.options[e.target.selectedIndex].text.replace("🌐 ", "")}`);
 });
 
@@ -263,7 +398,7 @@ function renderHome() {
   const st = state.streaks;
   const mode = st.mode || "weekly";
   const info = st[mode];
-  $("streakHero").className = `streak-hero ${info.status}`;
+  if ($("streakHero")) $("streakHero").className = `home-hero ${info.status}`;
   $("streakOrb").textContent = info.status === "frozen" ? "❄️" : info.status === "expiring" ? "⏳" : info.status === "active" ? "🔥" : "💤";
   const unit = mode === "weekly" ? (info.streak === 1 ? "week" : "weeks") : (info.streak === 1 ? "day" : "days");
   $("streakNum").textContent = `${info.streak} ${unit}`;
@@ -296,11 +431,8 @@ function renderHome() {
   freezeBtn.textContent = st.weekly.current_week_frozen ? "Remove Week Freeze" : `❄️ Freeze Week (${st.weekly.freezes_available})`;
 
   const suffix = mode === "weekly" ? "w" : "d";
-  $("milestonesRow").innerHTML = info.milestones.map((m) =>
-    `<span class="ms-badge ${m.unlocked ? "unlocked" : ""}">${m.unlocked ? "🏅" : "🔒"} ${m.target}${suffix}</span>`
-  ).join("") + `<span class="small muted mono" style="margin-left:auto">Best: ${info.best}${suffix}</span>`;
-
   renderWeekBars($("homeWeekBars"), st.weeks_history, 12);
+  if ($("ovSummaryChip")) $("ovSummaryChip").textContent = `${state.dashboard.total_workouts} workouts`;
 
   // Onboarding checklist
   const ob = state.dashboard.onboarding;
@@ -382,43 +514,70 @@ function renderHome() {
 // Feature 5: Daily Calorie Burn Target & Activity Split
 // ---------------------------------------------------------------------------
 
+function computeBmi(wtKg, htCm) {
+  const w = Number(wtKg) || 70;
+  const h = (Number(htCm) || 170) / 100;
+  if (h <= 0) return { bmi: 0, label: "—", cls: "" };
+  const bmi = w / (h * h);
+  const rounded = Math.round(bmi * 10) / 10;
+  if (bmi < 18.5) return { bmi: rounded, label: "Underweight", cls: "ice" };
+  if (bmi < 25) return { bmi: rounded, label: "Healthy", cls: "lime" };
+  if (bmi < 30) return { bmi: rounded, label: "Overweight", cls: "flame" };
+  return { bmi: rounded, label: "Obese", cls: "danger" };
+}
+
+function updateIntroBmiPreview() {
+  if (!$("introWeight") || !$("introHeight")) return;
+  const res = computeBmi($("introWeight").value, $("introHeight").value);
+  $("introBmiVal").textContent = res.bmi;
+  $("introBmiCat").textContent = res.label;
+  $("introBmiCat").className = `badge ${res.cls}`;
+}
+if ($("introWeight")) $("introWeight").addEventListener("input", updateIntroBmiPreview);
+if ($("introHeight")) $("introHeight").addEventListener("input", updateIntroBmiPreview);
+
 function renderDailyCalories() {
   const c = state.daily_calories;
   if (!c) return;
-  $("calFormulaSub").textContent = `${c.body_weight_kg} kg · Strength MET ${c.strength_met} est. · no double-counting`;
-  $("calTargetVal").textContent = fmtNum(c.target_kcal, 0);
-  $("calWorkoutVal").textContent = fmtNum(c.workout_kcal, 0);
-  $("calWorkoutSub").textContent = `${fmtNum(c.cardio_kcal, 0)} cardio + ${fmtNum(c.strength_kcal_estimate, 0)} est. strength`;
-  $("calStepsVal").textContent = fmtNum(c.step_kcal, 0);
-  $("calStepsSub").textContent = `${c.steps.toLocaleString()} steps${c.non_workout_steps_only ? " (non-workout)" : ""}`;
-  $("calRemVal").textContent = c.rest_day ? "Rest" : fmtNum(c.remaining_kcal, 0);
-  $("calPctSub").textContent = c.rest_day ? "Recovery day" : `${c.completion_pct}% complete`;
-  $("calProgressBar").style.width = `${c.rest_day ? 100 : c.completion_pct}%`;
+  const bmiInfo = computeBmi(state.profile.body_weight_kg || c.body_weight_kg, state.profile.height_cm || 170);
+  if ($("homeBmiBadge")) {
+    $("homeBmiBadge").textContent = `BMI ${bmiInfo.bmi} · ${bmiInfo.label}`;
+    $("homeBmiBadge").className = `badge ${bmiInfo.cls}`;
+  }
+  $("calFormulaSub").textContent = `${c.body_weight_kg} kg · ${state.profile.height_cm || 170} cm · MET ${c.strength_met}`;
+  const circ = 238.76;
+  const pct = c.rest_day ? 100 : Math.min(100, Math.max(0, c.completion_pct || 0));
+  $("calRingArc").setAttribute("stroke-dashoffset", (circ * (1 - pct / 100)).toFixed(2));
+  $("calPctCenter").textContent = c.rest_day ? "Rest" : `${Math.round(pct)}%`;
+  $("calRemLabel").textContent = c.rest_day ? "recovery" : `${fmtNum(c.remaining_kcal, 0)} left`;
+  $("calBurnedSummary").textContent = `${fmtNum(c.total_burned_kcal, 0)} / ${fmtNum(c.target_kcal, 0)} kcal`;
+  $("calSplitSummary").textContent = `${fmtNum(c.workout_kcal, 0)} workout · ${fmtNum(c.step_kcal, 0)} steps`;
   $("restDayToggle").checked = Boolean(c.rest_day);
   $("nonWorkoutStepsCheck").checked = Boolean(c.non_workout_steps_only);
   if (document.activeElement !== $("todayStepsInput")) $("todayStepsInput").value = c.steps || "";
 
   const rb = $("calRestBanner");
   if (c.rest_day) {
-    rb.textContent = "💙 Recovery day active — missed-target alerts are paused while your logged stats and streaks stay safe. Hydrate, stretch, and recover well.";
+    rb.textContent = "Recovery day active — missed-target alerts paused while streaks stay protected.";
     rb.classList.add("show");
   } else {
     rb.classList.remove("show");
   }
 
+  const det = $("activitySplitDetails");
   const wrap = $("activitySplitWrap");
-  if (c.activity_split && c.remaining_kcal > 0) {
+  if (c.activity_split && c.remaining_kcal > 0 && !c.rest_day) {
     const s = c.activity_split;
+    det.style.display = "block";
     wrap.innerHTML = `
-      <div class="small muted mono" style="margin-top:12px">Ways to close remaining ${fmtNum(c.remaining_kcal, 0)} kcal (estimate):</div>
       <div class="split-grid">
         <div class="split-card"><div class="stat-label">Brisk Walk</div><strong>${fmtNum(s.brisk_walk_min, 0)} min</strong><div class="small muted">≈ ${s.brisk_walk_steps.toLocaleString()} steps</div></div>
-        <div class="split-card"><div class="stat-label">Incline Treadmill</div><strong>${fmtNum(s.incline_treadmill_min, 0)} min</strong><div class="small muted">steady climb pace</div></div>
-        <div class="split-card"><div class="stat-label">Light Jog / Cycling</div><strong>${fmtNum(s.light_jog_cycling_min, 0)} min</strong><div class="small muted">moderate cardio</div></div>
+        <div class="split-card"><div class="stat-label">Incline Walk</div><strong>${fmtNum(s.incline_treadmill_min, 0)} min</strong><div class="small muted">treadmill climb</div></div>
+        <div class="split-card"><div class="stat-label">Jog / Cycle</div><strong>${fmtNum(s.light_jog_cycling_min, 0)} min</strong><div class="small muted">moderate pace</div></div>
       </div>`;
-  } else if (!c.rest_day && c.remaining_kcal === 0) {
-    wrap.innerHTML = `<div class="ai-note show" style="margin-top:10px">🎯 Daily active calorie target reached! (${fmtNum(c.total_burned_kcal, 0)} / ${fmtNum(c.target_kcal, 0)} kcal)</div>`;
   } else {
+    det.style.display = "none";
+    det.open = false;
     wrap.innerHTML = "";
   }
 }
@@ -453,27 +612,45 @@ $("freezeWeekBtn").addEventListener("click", async () => {
   } catch (err) { showToast(err.message, true); }
 });
 $("streakBriefBtn").addEventListener("click", async () => {
+  if (!(state?.dashboard?.total_workouts > 0)) { showToast("Log at least one workout first.", true); return; }
   const btn = $("streakBriefBtn");
-  btn.disabled = true; btn.textContent = "Generating...";
+  btn.disabled = true; btn.textContent = "…";
   try {
     const res = await api("/api/ai/streak-brief", { language: selectedAiLang, with_audio: true });
     $("streakBriefBox").textContent = res.text;
     $("streakBriefBox").classList.add("show");
     if (res.tts) playAudioB64(res.tts);
   } catch (err) { showToast(err.message, true); }
-  finally { btn.disabled = false; btn.textContent = "🔊 Streak Brief"; }
+  finally { btn.disabled = false; btn.textContent = "🔊"; }
 });
 
 $("homeStartBtn").addEventListener("click", () => state.active_session ? switchTab("workout") : startWorkout());
 $("homeShareBtn").addEventListener("click", () => openShareModal(null));
-$("replayIntroBtn").addEventListener("click", () => $("introModal").classList.add("open"));
-$("settingsReplayIntroBtn").addEventListener("click", () => $("introModal").classList.add("open"));
-$("closeIntroBtn").addEventListener("click", markIntroSeen);
-$("introDoneBtn").addEventListener("click", markIntroSeen);
-async function markIntroSeen() {
+$("replayIntroBtn").addEventListener("click", () => {
+  if (state?.profile) {
+    $("introName").value = state.profile.nickname || "";
+    $("introWeight").value = state.profile.body_weight_kg || 70;
+    $("introHeight").value = state.profile.height_cm || 170;
+    $("introCalTarget").value = state.profile.daily_cal_target || 450;
+    updateIntroBmiPreview();
+  }
+  $("introModal").classList.add("open");
+});
+$("closeIntroBtn").addEventListener("click", async () => {
   $("introModal").classList.remove("open");
   try { render(await api("/api/profile", { intro_seen: true })); } catch (_) {}
-}
+});
+$("introDoneBtn").addEventListener("click", async () => {
+  const nickname = $("introName").value.trim();
+  const bw = sanitizeNum($("introWeight").value, 1, 300, 70);
+  const ht = sanitizeNum($("introHeight").value, 80, 260, 170);
+  const cal = Math.round(sanitizeNum($("introCalTarget").value, 1, 10000, 450));
+  $("introModal").classList.remove("open");
+  try {
+    render(await api("/api/profile", { nickname, body_weight_kg: bw, height_cm: ht, daily_cal_target: cal, intro_seen: true }));
+    showToast("Profile & BMI saved!");
+  } catch (err) { showToast(err.message, true); }
+});
 
 // ---------------------------------------------------------------------------
 // Stations Management + Muscle Chip Mapping + Guide Link
@@ -513,11 +690,16 @@ function openStationModal(station = null) {
 }
 
 function renderStations() {
+  const archivedCount = state.stations.filter((st) => st.archived).length;
+  if ($("showArchivedWrap")) {
+    $("showArchivedWrap").style.display = archivedCount > 0 ? "inline-flex" : "none";
+    if (archivedCount === 0) $("showArchivedCheck").checked = false;
+  }
   const showArchived = $("showArchivedCheck").checked;
   const list = state.stations.filter((st) => showArchived || !st.archived);
   const grid = $("stationGrid");
   if (!list.length) {
-    grid.innerHTML = `<div class="empty" style="grid-column:1/-1">No stations yet. Add your gym's machines (e.g., "#12 Leg Press", "Bench Press") to start logging!</div>`;
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1">No stations yet. Add your gym's machines to start logging.</div>`;
     return;
   }
   grid.innerHTML = list.map((st) => {
@@ -525,23 +707,22 @@ function renderStations() {
     const numTag = st.number ? `<span class="station-num-tag">#${esc(st.number)}</span>` : "";
     const media = st.photo_url ? `<img src="${esc(st.photo_url)}" alt="${esc(st.name)}" />` : icon;
     const prog = (state.progressions || {})[st.id];
-    const progBadge = prog && prog.status !== "Insufficient Data"
-      ? `<span class="badge ${prog.status === "Improving" ? "lime" : prog.status === "Potential Plateau" ? "flame" : prog.status === "Recent Decline" ? "danger" : ""}">${esc(prog.status)}</span>`
-      : "";
-    const musText = [...(st.primary_muscles || []).map((m) => state.muscle_groups[m]?.label || m)].slice(0, 3).join(", ");
+    const dotCls = prog?.status === "Improving" ? "Improving" : prog?.status === "Potential Plateau" ? "plateau" : prog?.status === "Recent Decline" ? "decline" : "";
+    const progHtml = prog && prog.status !== "Insufficient Data"
+      ? `<span class="small muted"><span class="prog-dot ${dotCls}"></span> ${esc(prog.status)}</span>` : "";
+    const primaryM = (st.primary_muscles || []).slice(0, 2).map((m) => state.muscle_groups[m]?.label || m).join(", ");
     return `
       <div class="station-card ${st.archived ? "archived" : ""}">
         <div class="station-photo">${media}${numTag}</div>
         <div class="station-body">
           <div class="row-between">
             <div class="station-name">${esc(st.name)}</div>
-            <span class="badge ${st.mode === "cardio" ? "ice" : "lime"}">${esc(st.mode)}</span>
+            <span class="badge">${esc(st.mode)}</span>
           </div>
-          <div class="row" style="gap:5px">${progBadge}${st.archived ? `<span class="badge">Archived</span>` : ""}<span class="small muted mono">+${st.weight_increment || 2.5}kg</span></div>
-          ${musText ? `<div class="small muted">${esc(musText)}</div>` : ""}
+          <div class="row-between small muted">${primaryM ? `<span>${esc(primaryM)}</span>` : "<span></span>"}${progHtml}</div>
           <div class="station-actions">
-            <button class="btn-sm" data-ststats="${esc(st.id)}">Stats</button>
             <button class="btn-sm" data-stguide="${esc(st.id)}">Guide</button>
+            <button class="btn-sm" data-ststats="${esc(st.id)}">Stats</button>
             <button class="btn-sm" data-stedit="${esc(st.id)}">Edit</button>
             <button class="btn-sm btn-ghost" data-starch="${esc(st.id)}">${st.archived ? "Restore" : "Archive"}</button>
           </div>
@@ -572,11 +753,12 @@ $("closeStationModalBtn").addEventListener("click", () => $("stationModal").clas
 $("showArchivedCheck").addEventListener("change", renderStations);
 
 $("detectStationBtn").addEventListener("click", async () => {
-  const file = $("stPhoto").files[0];
-  if (!file) { showToast("Pick or snap a machine photo first.", true); $("stPhoto").click(); return; }
+  const rawFile = $("stPhoto").files[0];
+  if (!rawFile) { showToast("Pick or snap a machine photo first.", true); $("stPhoto").click(); return; }
   const btn = $("detectStationBtn");
   btn.disabled = true; btn.textContent = "Scanning...";
   try {
+    const file = await compressImageFile(rawFile, 1080, 0.8);
     const fd = new FormData();
     fd.append("photo", file);
     const res = await fetch("/api/ai/identify-machine", { method: "POST", body: fd });
@@ -602,7 +784,7 @@ $("stationForm").addEventListener("submit", async (e) => {
   fd.append("primary_muscles", [...stDraftPrimary].join(","));
   fd.append("secondary_muscles", [...stDraftSecondary].join(","));
   const file = $("stPhoto").files[0];
-  if (file) fd.append("photo", file);
+  if (file) fd.append("photo", await compressImageFile(file));
 
   const btn = $("stSubmitBtn");
   btn.disabled = true;
@@ -678,11 +860,12 @@ function renderWorkout() {
   const sess = state.active_session;
   $("workoutIdleState").style.display = sess ? "none" : "block";
   $("workoutActiveState").style.display = sess ? "block" : "none";
+  if ($("workoutAiBar")) $("workoutAiBar").style.display = sess ? "flex" : "none";
   $("repeatPrevSetBtn").style.display = sess && sess.entries && sess.entries.length ? "inline-flex" : "none";
   if (!sess) return;
 
   $("pauseResumeBtn").textContent = sess.is_paused ? "Resume" : "Pause";
-  $("livePoints").textContent = fmtNum(sess.total_points);
+  $("livePoints").textContent = `${fmtNum(sess.total_volume || 0, 0)} kg`;
   $("liveSplit").textContent = `${fmtNum(sess.strength_points, 0)} / ${fmtNum(sess.cardio_points, 0)}`;
   $("liveStations").textContent = sess.exercise_count;
   $("liveSets").textContent = sess.total_sets;
@@ -691,7 +874,8 @@ function renderWorkout() {
   const stations = state.stations.filter((st) => !st.archived);
   const loggers = $("stationLoggers");
   if (!stations.length) {
-    loggers.innerHTML = `<div class="empty">Add a gym station first to start logging sets!</div>`;
+    loggers.innerHTML = `<div class="empty">No gym stations yet.<div style="margin-top:10px"><button type="button" class="btn-primary btn-sm" id="emptyAddStationBtn">+ Add Station</button></div></div>`;
+    $("emptyAddStationBtn").onclick = () => openStationModal();
   } else {
     loggers.innerHTML = stations.map((st) => {
       const label = st.number ? `#${esc(st.number)} ${esc(st.name)}` : esc(st.name);
@@ -793,6 +977,13 @@ $("pauseResumeBtn").addEventListener("click", async () => {
   catch (err) { showToast(err.message, true); }
 });
 $("endWorkoutBtn").addEventListener("click", async () => {
+  if (!(state?.active_session?.entries?.length)) {
+    if (confirm("No exercises logged yet in this session. Discard this timer?")) {
+      try { render(await api("/api/sessions/discard", {})); showToast("Empty workout discarded"); }
+      catch (err) { showToast(err.message, true); }
+    }
+    return;
+  }
   try {
     const res = await api("/api/sessions/end", {});
     render(res);
@@ -841,6 +1032,7 @@ function openVoiceConfirmModal(transcript, parsed) {
 }
 
 async function runVoiceParse() {
+  if (!state?.active_session) { showToast("Start a workout first before voice logging.", true); return; }
   const input = $("quickLogInput");
   const text = input.value.trim();
   if (!text) return;
@@ -862,6 +1054,7 @@ async function runVoiceParse() {
 $("quickLogSendBtn").addEventListener("click", runVoiceParse);
 $("quickLogInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runVoiceParse(); } });
 $("quickLogMicBtn").addEventListener("click", () => {
+  if (!state?.active_session) { showToast("Start a workout first before voice logging.", true); return; }
   recordVoiceInto($("quickLogMicBtn"), (transcript) => {
     $("quickLogInput").value = transcript;
     runVoiceParse();
@@ -1007,6 +1200,12 @@ $("workoutRetroBtn").addEventListener("click", openRetroModal);
 $("openRetroFromHomeBtn").addEventListener("click", openRetroModal);
 $("closeRetroModalBtn").addEventListener("click", () => $("retroModal").classList.remove("open"));
 $("retroAddRowBtn").addEventListener("click", addRetroRow);
+if ($("retroAddStationBtn")) {
+  $("retroAddStationBtn").addEventListener("click", () => {
+    $("retroModal").classList.remove("open");
+    openStationModal();
+  });
+}
 
 $("retroForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1038,6 +1237,61 @@ function openLibraryForStation(stationId) {
   if (existing) openLibraryItem(existing.id);
 }
 
+function build3dVisualSvg(tut) {
+  const txt = `${tut.name || ""} ${tut.category || ""}`.toLowerCase();
+  let motionLabel = "Controlled Eccentric → Explosive Drive";
+  let shape = `
+    <g class="demo-animate">
+      <rect x="44" y="42" width="112" height="10" rx="5" fill="#c8ff3e"/>
+      <rect x="30" y="28" width="14" height="38" rx="4" fill="#8e9aa8"/>
+      <rect x="156" y="28" width="14" height="38" rx="4" fill="#8e9aa8"/>
+    </g>
+    <path d="M56,124 L144,124 L132,148 L68,148 Z" fill="#252e38" stroke="#3c4855" stroke-width="1.5"/>
+    <path d="M100,98 L100,66 M92,74 L100,64 L108,74" stroke="#c8ff3e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  if (/pull|lat|row|chin/.test(txt)) {
+    motionLabel = "Drive Elbows Down & Back";
+    shape = `
+      <rect x="40" y="20" width="120" height="8" rx="4" fill="#3c4855"/>
+      <g class="demo-animate">
+        <path d="M46,44 Q100,36 154,44" stroke="#c8ff3e" stroke-width="7" stroke-linecap="round" fill="none"/>
+        <path d="M100,58 L100,96 M92,88 L100,98 L108,88" stroke="#62c8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <rect x="74" y="128" width="52" height="14" rx="5" fill="#252e38"/>`;
+  } else if (/squat|leg|lunge|calf|hack/.test(txt)) {
+    motionLabel = "Full Depth · Push Through Heels";
+    shape = `
+      <path d="M46,138 L154,138 L142,152 L58,152 Z" fill="#252e38"/>
+      <g class="demo-animate">
+        <rect x="58" y="42" width="84" height="52" rx="10" fill="#1f2730" stroke="#c8ff3e" stroke-width="2"/>
+        <circle cx="72" cy="68" r="10" fill="#8e9aa8"/><circle cx="128" cy="68" r="10" fill="#8e9aa8"/>
+        <path d="M100,118 L100,98 M92,106 L100,96 L108,106" stroke="#c8ff3e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>`;
+  } else if (/treadmill|bike|cycle|run|elliptical|stair|cardio/.test(txt)) {
+    motionLabel = "Steady Rhythm · Upright Posture";
+    shape = `
+      <path d="M36,134 L154,108 L164,124 L42,148 Z" fill="#252e38" stroke="#62c8ff" stroke-width="1.8"/>
+      <path d="M138,112 L148,46 L126,42" stroke="#8e9aa8" stroke-width="5" stroke-linecap="round" fill="none"/>
+      <circle cx="100" cy="76" r="18" fill="none" stroke="#c8ff3e" stroke-width="2.5" stroke-dasharray="8 6" class="demo-animate"/>`;
+  }
+  return `
+    <div class="guide-3d-stage" id="guide3dStage">
+      <div class="guide-3d-card" id="guide3dCard">
+        <svg viewBox="0 0 200 170">${shape}</svg>
+      </div>
+      <span class="guide-motion-pill">${esc(motionLabel)}</span>
+    </div>
+    <div class="body-maps" style="max-width:100%">
+      <div class="body-card">
+        <div class="stat-label">Target Front</div>
+        <svg viewBox="0 0 180 360" id="libSvgFront">${$("svgBodyFront").innerHTML}</svg>
+      </div>
+      <div class="body-card">
+        <div class="stat-label">Target Back</div>
+        <svg viewBox="0 0 180 360" id="libSvgBack">${$("svgBodyBack").innerHTML}</svg>
+      </div>
+    </div>`;
+}
+
 function openLibraryItem(itemId) {
   currentLibItemId = itemId;
   const item = (state.machine_library || []).find((x) => x.id === itemId);
@@ -1055,8 +1309,27 @@ function openLibraryItem(itemId) {
   $("libDetailMeta").textContent = tut ? `${tut.category} · Cached: ${cachedLangs || "none"}` : "No tutorial generated yet";
 
   if (!tut) {
+    $("libVisualStage").innerHTML = "";
     $("libTutorialBody").innerHTML = `<div class="empty">Click "Get Guide" to generate a structured tutorial for this machine.</div>`;
     return;
+  }
+
+  $("libVisualStage").innerHTML = build3dVisualSvg(tut);
+  const primSet = new Set(tut.primary_muscles || []);
+  const secSet = new Set(tut.secondary_muscles || []);
+  $("libVisualStage").querySelectorAll(".muscle-path").forEach((el) => {
+    const mid = el.dataset.muscle;
+    el.style.fill = primSet.has(mid) ? "#c8ff3e" : secSet.has(mid) ? "#62c8ff" : "#252e38";
+  });
+  const stage = $("guide3dStage"), card3d = $("guide3dCard");
+  if (stage && card3d) {
+    stage.onmousemove = (ev) => {
+      const r = stage.getBoundingClientRect();
+      const rx = ((ev.clientY - r.top) / r.height - 0.5) * -18;
+      const ry = ((ev.clientX - r.left) / r.width - 0.5) * 18;
+      card3d.style.transform = `rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`;
+    };
+    stage.onmouseleave = () => { card3d.style.transform = "rotateX(0deg) rotateY(0deg)"; };
   }
   const q = encodeURIComponent(tut.video_search_query || `${tut.name} form tutorial`);
   $("libTutorialBody").innerHTML = `
@@ -1105,11 +1378,19 @@ $("libStationSelect").addEventListener("change", (e) => {
   const st = state.stations.find((x) => x.id === e.target.value);
   if (st) $("libMachineName").value = st.name;
 });
+$("libPhotoInput").addEventListener("change", () => {
+  const hasPhoto = Boolean($("libPhotoInput").files?.length);
+  $("libIdentifyBtn").disabled = !hasPhoto;
+  $("libIdentifyBtn").title = hasPhoto ? "Identify machine from photo" : "Select a machine photo first";
+});
 $("libIdentifyBtn").addEventListener("click", async () => {
-  const file = $("libPhotoInput").files[0];
-  if (!file) { showToast("Choose or capture a machine photo first.", true); $("libPhotoInput").click(); return; }
-  $("libIdentifyStatus").textContent = "Scanning visible labels with Sarvam Vision...";
+  const rawFile = $("libPhotoInput").files[0];
+  if (!rawFile) { showToast("Choose or capture a machine photo first.", true); return; }
+  const btn = $("libIdentifyBtn");
+  btn.disabled = true;
+  $("libIdentifyStatus").textContent = "Compressing & scanning visible labels with Sarvam Vision...";
   try {
+    const file = await compressImageFile(rawFile, 1080, 0.8);
     const fd = new FormData();
     fd.append("photo", file);
     const res = await fetch("/api/ai/identify-machine", { method: "POST", body: fd });
@@ -1124,6 +1405,8 @@ $("libIdentifyBtn").addEventListener("click", async () => {
   } catch (err) {
     $("libIdentifyStatus").textContent = "Offline/unavailable — please enter machine name manually.";
     showToast(err.message, true);
+  } finally {
+    btn.disabled = !Boolean($("libPhotoInput").files?.length);
   }
 });
 
@@ -1230,10 +1513,41 @@ $("libDeleteBtn").addEventListener("click", async () => {
 function setInsightsSub(sub) {
   document.querySelectorAll("#insightsSubSeg button").forEach((b) => b.classList.toggle("active", b.dataset.sub === sub));
   $("insightsOverviewPane").style.display = sub === "overview" ? "block" : "none";
+  $("insightsPrsPane").style.display = sub === "prs" ? "block" : "none";
   $("insightsMusclesPane").style.display = sub === "muscles" ? "block" : "none";
   $("insightsStationPane").style.display = sub === "station" ? "block" : "none";
+  $("insightsCalcPane").style.display = sub === "calc" ? "block" : "none";
+  if (sub === "prs") renderPrsPane();
   if (sub === "muscles") loadMuscleHeatmap();
   if (sub === "station") loadStationStats();
+}
+
+function renderPrsPane() {
+  const pbs = state?.insights?.station_pbs || [];
+  const grid = $("prsGrid");
+  if (!grid) return;
+  if (!pbs.length) {
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1">Log your first workout to start tracking Personal Records.</div>`;
+    return;
+  }
+  grid.innerHTML = pbs.map((p) => {
+    const isC = p.mode === "cardio";
+    const mainVal = isC ? `${fmtNum(p.pb.max_duration_min, 0)} min` : `${fmtNum(p.pb.max_e1rm)} kg`;
+    const mainLbl = isC ? "Best Duration" : "Est. 1RM PR";
+    const subLine = isC
+      ? `Max Calories: ${fmtNum(p.pb.max_calories, 0)} kcal · ${p.sessions} sessions`
+      : `Heaviest: ${fmtNum(p.pb.max_weight)} kg · ${p.sessions} sessions`;
+    return `
+      <div class="pr-card">
+        <div class="row-between">
+          <span class="stat-label">${esc(mainLbl)}</span>
+          <span class="badge">${esc(p.progression_status || "—")}</span>
+        </div>
+        <div class="pr-val">${mainVal}</div>
+        <div style="font-weight:700;font-size:14px">${p.number ? `#${esc(p.number)} ` : ""}${esc(p.name)}</div>
+        <div class="small muted" style="margin-top:4px">${subLine}</div>
+      </div>`;
+  }).join("");
 }
 document.querySelectorAll("#insightsSubSeg button").forEach((b) => b.addEventListener("click", () => setInsightsSub(b.dataset.sub)));
 
@@ -1306,13 +1620,16 @@ function renderMuscleHeatmap(data) {
 
 // Interactive SVG Line Chart Helper
 function drawLineChart(svgEl, tooltipEl, points, color = "#c8ff3e", unit = "") {
-  const W = 680, H = 220, padL = 48, padR = 20, padT = 18, padB = 34;
-  svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
   if (!points.length) {
-    svgEl.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#707d8b" font-size="13" font-family="ui-monospace,monospace">No logged data yet</text>`;
-    tooltipEl.textContent = "Log workouts to see your progress curve.";
+    svgEl.classList.add("empty-compact");
+    svgEl.setAttribute("viewBox", "0 0 680 52");
+    svgEl.innerHTML = `<line x1="20" y1="26" x2="660" y2="26" stroke="#252e38" stroke-dasharray="4 4"/><text x="340" y="30" text-anchor="middle" fill="#707d8b" font-size="12" font-family="ui-monospace,monospace">No logged data yet</text>`;
+    tooltipEl.textContent = "";
     return;
   }
+  svgEl.classList.remove("empty-compact");
+  const W = 680, H = 210, padL = 48, padR = 20, padT = 18, padB = 34;
+  svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const vals = points.map((p) => Number(p.value || 0));
   const minV = Math.min(...vals), maxV = Math.max(...vals);
   const span = maxV - minV || Math.max(1, maxV * 0.2 || 1);
@@ -1350,6 +1667,7 @@ $("pointsModeSeg").querySelectorAll("button").forEach((b) => {
   });
 });
 $("analyzeInsightsBtn").addEventListener("click", async () => {
+  if (!(state?.dashboard?.total_workouts > 0)) { showToast("Log at least one workout first.", true); return; }
   const btn = $("analyzeInsightsBtn");
   btn.disabled = true; btn.textContent = "Analyzing...";
   try {
@@ -1508,7 +1826,8 @@ $("calcPresetStation").addEventListener("change", async (e) => {
 function renderDataView() {
   if (document.activeElement !== $("nicknameInput")) $("nicknameInput").value = state.profile.nickname || "";
   if (document.activeElement !== $("bodyWeightInput")) $("bodyWeightInput").value = state.profile.body_weight_kg || 70;
-  if (document.activeElement !== $("calTargetInput")) $("calTargetInput").value = state.profile.daily_cal_target || 500;
+  if (document.activeElement !== $("heightCmInput")) $("heightCmInput").value = state.profile.height_cm || 170;
+  if (document.activeElement !== $("calTargetInput")) $("calTargetInput").value = state.profile.daily_cal_target || 450;
   if (document.activeElement !== $("strengthMetInput")) $("strengthMetInput").value = state.profile.strength_met || 5;
   if (document.activeElement !== $("freezeBalanceInput")) $("freezeBalanceInput").value = state.streaks.weekly.freezes_available;
 
@@ -1520,51 +1839,74 @@ function renderDataView() {
     ? `Ready · Cache: ${ai.cache_entries} entries, ${ai.cached_audio_files} audio files`
     : (!ai.enabled ? "AI disabled · 100% local offline mode" : "No API key · manual logging works offline");
   $("aiKeyMeta").textContent = ai.configured ? `Source: ${ai.key_source} (${ai.key_masked})` : "Source: none configured";
-  $("aiPrefLang").innerHTML = (ai.languages || []).map((l) => `<option value="${esc(l.code)}" ${l.code === ai.preferred_language ? "selected" : ""}>${esc(l.label)}</option>`).join("");
-  $("aiPrefVoice").innerHTML = (ai.voices || []).map((v) => `<option value="${esc(v.id)}" ${v.id === ai.preferred_voice ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  if ($("settingsLangSelect")) {
+    $("settingsLangSelect").innerHTML = (ai.languages || []).map((l) => `<option value="${esc(l.code)}" ${l.code === selectedAiLang ? "selected" : ""}>${esc(l.label)}</option>`).join("");
+  }
+  populateVoiceDropdown(selectedAiLang, ai.preferred_voice);
 
-  // Snaps
+  // Gym Snaps Strip (Front Page)
   const snaps = state.snaps || [];
   $("snapGallery").innerHTML = !snaps.length
-    ? `<div class="empty" style="grid-column:1/-1">No gym snaps yet.</div>`
+    ? `<div class="small muted" style="padding:8px 2px">No gym snaps yet — tap + Snap to capture today's check-in.</div>`
     : snaps.map((sn) => `<div class="snap-tile" data-snap="${esc(sn.id)}"><img src="${esc(sn.url)}" alt="${esc(sn.caption || "Snap")}" loading="lazy"/><button class="snap-mini-btn" data-snshare="${esc(sn.id)}">↗</button><div class="snap-cap"><div class="mono" style="font-size:9.5px;color:#ffd166">${esc(sn.date)}</div>${esc(sn.caption || "")}</div></div>`).join("");
   $("snapGallery").querySelectorAll("[data-snshare]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); openShareModal(null, snaps.find((x) => x.id === btn.dataset.snshare)); }; });
   $("snapGallery").querySelectorAll(".snap-tile").forEach((t) => { t.onclick = () => openShareModal(null, snaps.find((x) => x.id === t.dataset.snap)); });
 
-  // Diary Assistant
-  $("optionalAiCard").style.display = ai.ready ? "block" : "none";
+  // Diary Assistant Modal messages
   if (ai.ready) {
-    $("aiLangRow").innerHTML = (ai.languages || []).map((l) => `<button type="button" class="btn-sm ${l.code === selectedAiLang ? "btn-primary" : ""}" data-ailang="${esc(l.code)}">${esc(l.label)}</button>`).join("");
-    $("aiLangRow").querySelectorAll("[data-ailang]").forEach((b) => { b.onclick = () => { selectedAiLang = b.dataset.ailang; localStorage.setItem("diary_lang", selectedAiLang); renderDataView(); }; });
     const chat = state.chat || [];
     $("aiMessages").innerHTML = chat.length
       ? chat.map((m, i) => m.role === "user"
           ? `<div style="align-self:flex-end;background:var(--lime);color:var(--lime-ink);padding:8px 12px;border-radius:11px;font-size:13px;max-width:85%">${esc(m.content)}</div>`
-          : `<div style="align-self:flex-start;background:var(--surface-2);border:1px solid var(--border);padding:8px 12px;border-radius:11px;font-size:13px;max-width:88%;white-space:pre-wrap">${esc(m.content)}<div style="margin-top:5px"><button class="btn-ghost btn-sm" style="min-height:24px;padding:2px 6px;font-size:11px" data-tts="${i}">Listen</button></div></div>`
+          : `<div style="align-self:flex-start;background:var(--surface-2);padding:8px 12px;border-radius:11px;font-size:13px;max-width:88%;white-space:pre-wrap">${esc(m.content)}<div style="margin-top:5px"><button class="btn-ghost btn-sm" style="min-height:24px;padding:2px 6px;font-size:11px" data-tts="${i}">Listen</button></div></div>`
         ).join("")
       : `<div class="small muted">Ask about your streak, PRs, or logged history.</div>`;
     $("aiMessages").querySelectorAll("[data-tts]").forEach((b) => { b.onclick = () => speakText(chat[Number(b.dataset.tts)].content, chat[Number(b.dataset.tts)].language || selectedAiLang, b); });
   }
 }
 
-$("saveNicknameBtn").addEventListener("click", async () => { try { render(await api("/api/profile", { nickname: $("nicknameInput").value.trim() })); showToast("Saved"); } catch (e) { showToast(e.message, true); } });
-$("saveBodyMetricsBtn").addEventListener("click", async () => {
+$("openAssistantBtn").addEventListener("click", () => $("assistantModal").classList.add("open"));
+$("closeAssistantBtn").addEventListener("click", () => $("assistantModal").classList.remove("open"));
+$("settingsLangSelect").addEventListener("change", (e) => setUnifiedAiLanguage(e.target.value, true));
+$("importModeSelect").addEventListener("change", () => {
+  $("importJsonBtn").classList.toggle("btn-danger", $("importModeSelect").value === "replace");
+});
+
+$("saveProfileBtn").addEventListener("click", async () => {
+  const nickname = $("nicknameInput").value.trim();
+  const bw = sanitizeNum($("bodyWeightInput").value, 1, 300, state?.profile?.body_weight_kg || 70);
+  const ht = sanitizeNum($("heightCmInput").value, 80, 260, state?.profile?.height_cm || 170);
+  const cal = Math.round(sanitizeNum($("calTargetInput").value, 1, 10000, state?.profile?.daily_cal_target || 450));
+  const met = sanitizeNum($("strengthMetInput").value, 1, 15, state?.profile?.strength_met || 5);
+  const freezes = Math.round(sanitizeNum($("freezeBalanceInput").value, 0, 30, state?.streaks?.weekly?.freezes_available ?? 2));
+  $("bodyWeightInput").value = bw;
+  $("heightCmInput").value = ht;
+  $("calTargetInput").value = cal;
+  $("strengthMetInput").value = met;
+  $("freezeBalanceInput").value = freezes;
   try {
-    render(await api("/api/profile", {
-      body_weight_kg: Number($("bodyWeightInput").value),
-      daily_cal_target: Number($("calTargetInput").value),
-      strength_met: Number($("strengthMetInput").value),
-    }));
-    showToast("Body metrics & calorie target saved!");
+    render(await api("/api/profile", { nickname, body_weight_kg: bw, height_cm: ht, daily_cal_target: cal, strength_met: met, freezes_available: freezes }));
+    showToast("Profile saved!");
   } catch (e) { showToast(e.message, true); }
 });
-$("saveFreezeBalanceBtn").addEventListener("click", async () => { try { render(await api("/api/profile", { freezes_available: Number($("freezeBalanceInput").value) })); showToast("Updated"); } catch (e) { showToast(e.message, true); } });
-$("settingsShareBtn").addEventListener("click", () => openShareModal(null));
 
+if ($("exportJsonBtn")) {
+  $("exportJsonBtn").addEventListener("click", (e) => { if (window.__ironlogExport && window.__ironlogExport("json")) e.preventDefault(); });
+}
+if ($("exportCsvBtn")) {
+  $("exportCsvBtn").addEventListener("click", (e) => { if (window.__ironlogExport && window.__ironlogExport("csv")) e.preventDefault(); });
+}
+
+$("aiEnabledToggle").addEventListener("change", async () => {
+  try {
+    render(await api("/api/ai/settings", { enabled: $("aiEnabledToggle").checked }));
+    showToast($("aiEnabledToggle").checked ? "Sarvam AI enabled" : "Sarvam AI disabled (offline mode)");
+  } catch (e) { showToast(e.message, true); }
+});
 $("aiSaveSettingsBtn").addEventListener("click", async () => {
   const payload = {
     enabled: $("aiEnabledToggle").checked,
-    preferred_language: $("aiPrefLang").value,
+    preferred_language: selectedAiLang,
     preferred_voice: $("aiPrefVoice").value,
     device_tts_fallback: $("aiDeviceFallbackCheck").checked,
   };
@@ -1578,12 +1920,28 @@ $("aiSaveSettingsBtn").addEventListener("click", async () => {
   } catch (e) { showToast(e.message, true); }
 });
 $("aiClearKeyBtn").addEventListener("click", async () => {
-  try { render(await api("/api/ai/settings", { clear_api_key: true })); showToast("Saved local API key cleared"); }
-  catch (e) { showToast(e.message, true); }
+  try {
+    const res = await api("/api/ai/settings", { clear_api_key: true });
+    $("aiKeyInput").value = "";
+    render(res);
+    showToast("Saved local API key cleared");
+  } catch (e) { showToast(e.message, true); }
 });
 $("aiTestConnBtn").addEventListener("click", async () => {
   const btn = $("aiTestConnBtn"); btn.disabled = true; btn.textContent = "Testing...";
   try {
+    const pendingKey = $("aiKeyInput").value.trim();
+    if (pendingKey || $("aiEnabledToggle").checked !== Boolean(state?.ai?.enabled)) {
+      const saveRes = await api("/api/ai/settings", {
+        enabled: $("aiEnabledToggle").checked,
+        preferred_language: selectedAiLang,
+        preferred_voice: $("aiPrefVoice").value,
+        device_tts_fallback: $("aiDeviceFallbackCheck").checked,
+        ...(pendingKey ? { api_key: pendingKey } : {}),
+      });
+      $("aiKeyInput").value = "";
+      render(saveRes);
+    }
     const res = await api("/api/ai/test", {});
     showToast(`Connected! ${res.model} replied in ${res.latency_ms} ms`);
   } catch (e) { showToast(e.message, true); }
@@ -1623,7 +1981,8 @@ $("autoCaptionSnapBtn").addEventListener("click", async () => {
   } catch (e) { showToast(e.message, true); }
 });
 $("snapFileInput").addEventListener("change", async (e) => {
-  const file = e.target.files[0]; if (!file) return;
+  const rawFile = e.target.files[0]; if (!rawFile) return;
+  const file = await compressImageFile(rawFile, 1080, 0.8);
   pendingSnapFile = file;
   let caption = $("snapCaptionInput").value.trim();
   if (!caption && state.ai?.ready) {
