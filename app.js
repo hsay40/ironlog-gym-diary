@@ -1237,56 +1237,174 @@ function openLibraryForStation(stationId) {
   if (existing) openLibraryItem(existing.id);
 }
 
+function inferPossibleExercises(tut) {
+  if (Array.isArray(tut.possible_exercises) && tut.possible_exercises.length) {
+    return tut.possible_exercises;
+  }
+  const txt = `${tut.name || ""} ${tut.category || ""}`.toLowerCase();
+  if (/lat|pulldown/.test(txt)) {
+    return [
+      { name: "Wide-Grip Lat Pulldown", primary_muscles: ["lats", "upper_back"], secondary_muscles: ["biceps", "rear_delts"], tip: "Pull elbows toward hips, keep chest tall." },
+      { name: "Close / Neutral-Grip Pulldown", primary_muscles: ["lats"], secondary_muscles: ["biceps", "forearms"], tip: "Drive elbows tight past your ribs for full squeeze." },
+      { name: "Underhand Pulldown", primary_muscles: ["lats", "biceps"], secondary_muscles: ["upper_back"], tip: "Control the negative all the way to full stretch." },
+      { name: "Straight-Arm Pulldown", primary_muscles: ["lats"], secondary_muscles: ["abs", "triceps"], tip: "Keep arms nearly locked and hinge slightly." },
+    ];
+  }
+  if (/row|cable/.test(txt)) {
+    return [
+      { name: "Seated Cable Row (Neutral)", primary_muscles: ["lats", "upper_back"], secondary_muscles: ["biceps", "rear_delts"], tip: "Pause 1 sec with handle touching lower ribs." },
+      { name: "Wide-Grip High Row", primary_muscles: ["upper_back", "rear_delts"], secondary_muscles: ["traps", "biceps"], tip: "Flare elbows out at 60–75° to hit upper back." },
+      { name: "Single-Arm Cable Row", primary_muscles: ["lats"], secondary_muscles: ["obliques", "biceps"], tip: "Resist torso twist for stronger core bracing." },
+    ];
+  }
+  if (/leg press|squat|hack/.test(txt)) {
+    return [
+      { name: "Standard Mid-Plate Press", primary_muscles: ["quads", "glutes"], secondary_muscles: ["hamstrings", "calves"], tip: "Keep lower back flat and don't lock knees hard." },
+      { name: "High & Wide Foot Placement", primary_muscles: ["glutes", "hamstrings"], secondary_muscles: ["quads"], tip: "Emphasizes posterior chain and hip drive." },
+      { name: "Low & Narrow Foot Placement", primary_muscles: ["quads"], secondary_muscles: ["glutes"], tip: "Keep heels firmly planted through the press." },
+      { name: "Machine Calf Raise", primary_muscles: ["calves"], secondary_muscles: [], tip: "Full stretch at bottom, 1 sec pause at peak." },
+    ];
+  }
+  if (/chest|bench|pec|fly|press/.test(txt) && !/shoulder|overhead|leg/.test(txt)) {
+    return [
+      { name: "Standard Press", primary_muscles: ["chest"], secondary_muscles: ["front_delts", "triceps"], tip: "Pin shoulder blades back and control descent." },
+      { name: "Incline Press / Fly", primary_muscles: ["chest", "front_delts"], secondary_muscles: ["triceps"], tip: "Press slightly inward to maximize upper pecs." },
+      { name: "Single-Arm Press", primary_muscles: ["chest"], secondary_muscles: ["obliques", "triceps"], tip: "Improves left-right balance and stability." },
+    ];
+  }
+  if (/shoulder|overhead|deltoid|lateral/.test(txt)) {
+    return [
+      { name: "Overhead Machine Press", primary_muscles: ["front_delts", "side_delts"], secondary_muscles: ["triceps", "traps"], tip: "Keep core braced and avoid arching lower back." },
+      { name: "Neutral-Grip Press", primary_muscles: ["front_delts"], secondary_muscles: ["triceps"], tip: "Easier on shoulder joints while pressing heavy." },
+    ];
+  }
+  if (/treadmill|bike|cycle|elliptical|cardio|stair|run/.test(txt)) {
+    return [
+      { name: "Steady-State Zone 2", primary_muscles: ["quads", "calves"], secondary_muscles: ["hamstrings", "glutes"], tip: "Conversational pace for aerobic base and fat burn." },
+      { name: "Incline Power Walk", primary_muscles: ["glutes", "calves"], secondary_muscles: ["hamstrings"], tip: "High incline, moderate speed—no holding rails." },
+      { name: "HIIT Intervals (30s / 60s)", primary_muscles: ["quads", "hamstrings"], secondary_muscles: ["calves", "abs"], tip: "Alternate brisk surges with easy recovery." },
+    ];
+  }
+  return [
+    {
+      name: `${tut.name || "Standard"} (Primary Movement)`,
+      primary_muscles: tut.primary_muscles || [],
+      secondary_muscles: tut.secondary_muscles || [],
+      tip: "Full range of motion with a 2-second controlled eccentric.",
+    },
+    {
+      name: "Single-Arm / Single-Leg Variation",
+      primary_muscles: tut.primary_muscles || [],
+      secondary_muscles: [...new Set([...(tut.secondary_muscles || []), "abs"])],
+      tip: "Use lighter load to fix strength imbalances and boost stability.",
+    },
+    {
+      name: "Pause Rep / Tempo Variation",
+      primary_muscles: tut.primary_muscles || [],
+      secondary_muscles: tut.secondary_muscles || [],
+      tip: "Hold 2 seconds at the stretched or peak position to build control.",
+    },
+  ];
+}
+
 function build3dVisualSvg(tut) {
   const txt = `${tut.name || ""} ${tut.category || ""}`.toLowerCase();
-  let motionLabel = "Controlled Eccentric → Explosive Drive";
-  let shape = `
+  let motionLabel = "PUSH UP ↑ · LOWER SLOW ↓";
+  let scene = `
+    <!-- Bench / Press Scene -->
+    <rect x="34" y="138" width="132" height="10" rx="5" fill="#2b3644"/>
+    <rect x="52" y="148" width="10" height="22" rx="3" fill="#2b3644"/>
+    <rect x="138" y="148" width="10" height="22" rx="3" fill="#2b3644"/>
+    <!-- Athlete lying silhouette -->
+    <circle cx="56" cy="116" r="11" fill="#f5f2eb"/>
+    <path d="M68,120 L132,120 L152,138" stroke="#f5f2eb" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <!-- Motion guide line -->
+    <line x1="100" y1="104" x2="100" y2="48" stroke="#f4c95d" stroke-width="2" stroke-dasharray="4 4"/>
+    <path d="M93,56 L100,45 L107,56" stroke="#f4c95d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <!-- Animated barbell + arms -->
     <g class="demo-animate">
-      <rect x="44" y="42" width="112" height="10" rx="5" fill="#c8ff3e"/>
-      <rect x="30" y="28" width="14" height="38" rx="4" fill="#8e9aa8"/>
-      <rect x="156" y="28" width="14" height="38" rx="4" fill="#8e9aa8"/>
+      <line x1="84" y1="118" x2="84" y2="68" stroke="#f5f2eb" stroke-width="6" stroke-linecap="round" opacity="0.85"/>
+      <line x1="116" y1="118" x2="116" y2="68" stroke="#f5f2eb" stroke-width="6" stroke-linecap="round" opacity="0.85"/>
+      <line x1="38" y1="68" x2="162" y2="68" stroke="#f06449" stroke-width="7" stroke-linecap="round"/>
+      <rect x="30" y="50" width="14" height="36" rx="4" fill="#f06449"/>
+      <rect x="156" y="50" width="14" height="36" rx="4" fill="#f06449"/>
     </g>
-    <path d="M56,124 L144,124 L132,148 L68,148 Z" fill="#252e38" stroke="#3c4855" stroke-width="1.5"/>
-    <path d="M100,98 L100,66 M92,74 L100,64 L108,74" stroke="#c8ff3e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    <text x="100" y="24" text-anchor="middle" fill="#f4c95d" font-size="9.5" font-family="Space Mono, monospace" font-weight="700">EXHALE ON DRIVE ↑</text>
+    <text x="100" y="182" text-anchor="middle" fill="#b7c2cf" font-size="9" font-family="Space Mono, monospace">BENCH · ELBOWS ~45°</text>`;
+
   if (/pull|lat|row|chin/.test(txt)) {
-    motionLabel = "Drive Elbows Down & Back";
-    shape = `
-      <rect x="40" y="20" width="120" height="8" rx="4" fill="#3c4855"/>
-      <g class="demo-animate">
-        <path d="M46,44 Q100,36 154,44" stroke="#c8ff3e" stroke-width="7" stroke-linecap="round" fill="none"/>
-        <path d="M100,58 L100,96 M92,88 L100,98 L108,88" stroke="#62c8ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    motionLabel = "PULL TO CHEST ↓ · CONTROL UP ↑";
+    scene = `
+      <!-- Pulldown frame & pulley -->
+      <rect x="32" y="18" width="136" height="8" rx="4" fill="#324050"/>
+      <rect x="92" y="18" width="16" height="14" rx="4" fill="#46566a"/>
+      <rect x="64" y="142" width="72" height="10" rx="5" fill="#2b3644"/>
+      <rect x="74" y="122" width="52" height="8" rx="4" fill="#3a495c"/>
+      <!-- Cable -->
+      <line x1="100" y1="32" x2="100" y2="54" stroke="#6db4e8" stroke-width="2.5" stroke-dasharray="3 3"/>
+      <!-- Athlete seated -->
+      <circle cx="100" cy="96" r="10" fill="#f5f2eb"/>
+      <path d="M100,108 L100,140" stroke="#f5f2eb" stroke-width="12" stroke-linecap="round"/>
+      <!-- Animated bar & pull arrows -->
+      <g class="demo-animate-down">
+        <path d="M46,56 Q100,48 154,56" stroke="#f06449" stroke-width="7" stroke-linecap="round" fill="none"/>
+        <circle cx="58" cy="56" r="4.5" fill="#fff"/>
+        <circle cx="142" cy="56" r="4.5" fill="#fff"/>
+        <line x1="58" y1="58" x2="88" y2="108" stroke="#f5f2eb" stroke-width="5" stroke-linecap="round" opacity="0.75"/>
+        <line x1="142" y1="58" x2="112" y2="108" stroke="#f5f2eb" stroke-width="5" stroke-linecap="round" opacity="0.75"/>
       </g>
-      <rect x="74" y="128" width="52" height="14" rx="5" fill="#252e38"/>`;
+      <path d="M168,54 L168,100 M162,92 L168,101 L174,92" stroke="#f4c95d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <text x="100" y="176" text-anchor="middle" fill="#b7c2cf" font-size="9" font-family="Space Mono, monospace">DRIVE ELBOWS TO HIPS</text>`;
   } else if (/squat|leg|lunge|calf|hack/.test(txt)) {
-    motionLabel = "Full Depth · Push Through Heels";
-    shape = `
-      <path d="M46,138 L154,138 L142,152 L58,152 Z" fill="#252e38"/>
+    motionLabel = "LOWER TO 90° ↓ · PUSH HEELS ↑";
+    scene = `
+      <!-- Floor / platform -->
+      <rect x="28" y="150" width="144" height="10" rx="5" fill="#2b3644"/>
+      <rect x="132" y="92" width="14" height="58" rx="4" fill="#3a495c"/>
+      <!-- Motion arrows -->
+      <path d="M44,54 L44,110 M38,102 L44,111 L50,102" stroke="#f4c95d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M56,110 L56,54 M50,62 L56,53 L62,62" stroke="#6fd3b5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <!-- Animated squat athlete + bar -->
       <g class="demo-animate">
-        <rect x="58" y="42" width="84" height="52" rx="10" fill="#1f2730" stroke="#c8ff3e" stroke-width="2"/>
-        <circle cx="72" cy="68" r="10" fill="#8e9aa8"/><circle cx="128" cy="68" r="10" fill="#8e9aa8"/>
-        <path d="M100,118 L100,98 M92,106 L100,96 L108,106" stroke="#c8ff3e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-      </g>`;
+        <circle cx="96" cy="54" r="11" fill="#f5f2eb"/>
+        <path d="M96,68 L90,108 L114,124 L106,148" stroke="#f5f2eb" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <line x1="68" y1="70" x2="128" y2="70" stroke="#f06449" stroke-width="6" stroke-linecap="round"/>
+        <rect x="60" y="56" width="11" height="28" rx="3" fill="#f06449"/>
+        <rect x="125" y="56" width="11" height="28" rx="3" fill="#f06449"/>
+      </g>
+      <text x="100" y="24" text-anchor="middle" fill="#f4c95d" font-size="9.5" font-family="Space Mono, monospace" font-weight="700">CHEST UP · KNEES OUT</text>
+      <text x="100" y="178" text-anchor="middle" fill="#b7c2cf" font-size="9" font-family="Space Mono, monospace">HEELS PLANTED ON PLATE</text>`;
   } else if (/treadmill|bike|cycle|run|elliptical|stair|cardio/.test(txt)) {
-    motionLabel = "Steady Rhythm · Upright Posture";
-    shape = `
-      <path d="M36,134 L154,108 L164,124 L42,148 Z" fill="#252e38" stroke="#62c8ff" stroke-width="1.8"/>
-      <path d="M138,112 L148,46 L126,42" stroke="#8e9aa8" stroke-width="5" stroke-linecap="round" fill="none"/>
-      <circle cx="100" cy="76" r="18" fill="none" stroke="#c8ff3e" stroke-width="2.5" stroke-dasharray="8 6" class="demo-animate"/>`;
+    motionLabel = "STEADY CADENCE · TALL POSTURE";
+    scene = `
+      <!-- Treadmill deck -->
+      <path d="M28,140 L156,112 L166,128 L34,156 Z" fill="#2b3644" stroke="#6db4e8" stroke-width="2"/>
+      <path d="M142,114 L154,48 L124,42" stroke="#53657a" stroke-width="6" stroke-linecap="round" fill="none"/>
+      <rect x="116" y="34" width="24" height="12" rx="4" fill="#f06449"/>
+      <!-- Animated stride athlete -->
+      <g class="demo-animate">
+        <circle cx="88" cy="48" r="10" fill="#f5f2eb"/>
+        <path d="M88,62 L84,98 L68,128 M84,98 L108,118" stroke="#f5f2eb" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <path d="M88,68 L112,78" stroke="#f5f2eb" stroke-width="6" stroke-linecap="round"/>
+      </g>
+      <!-- Forward arrows -->
+      <path d="M46,96 L64,96 M58,91 L65,96 L58,101" stroke="#f4c95d" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+      <text x="100" y="178" text-anchor="middle" fill="#b7c2cf" font-size="9" font-family="Space Mono, monospace">EYES FORWARD · NO RAIL GRIP</text>`;
   }
   return `
     <div class="guide-3d-stage" id="guide3dStage">
       <div class="guide-3d-card" id="guide3dCard">
-        <svg viewBox="0 0 200 170">${shape}</svg>
+        <svg viewBox="0 0 200 190">${scene}</svg>
       </div>
       <span class="guide-motion-pill">${esc(motionLabel)}</span>
     </div>
     <div class="body-maps" style="max-width:100%">
       <div class="body-card">
-        <div class="stat-label">Target Front</div>
+        <div class="stat-label">Primary (Coral) · Front</div>
         <svg viewBox="0 0 180 360" id="libSvgFront">${$("svgBodyFront").innerHTML}</svg>
       </div>
       <div class="body-card">
-        <div class="stat-label">Target Back</div>
+        <div class="stat-label">Secondary (Sky) · Back</div>
         <svg viewBox="0 0 180 360" id="libSvgBack">${$("svgBodyBack").innerHTML}</svg>
       </div>
     </div>`;
@@ -1319,7 +1437,7 @@ function openLibraryItem(itemId) {
   const secSet = new Set(tut.secondary_muscles || []);
   $("libVisualStage").querySelectorAll(".muscle-path").forEach((el) => {
     const mid = el.dataset.muscle;
-    el.style.fill = primSet.has(mid) ? "#c8ff3e" : secSet.has(mid) ? "#62c8ff" : "#252e38";
+    el.style.fill = primSet.has(mid) ? "#f06449" : secSet.has(mid) ? "#6db4e8" : "#252e3a";
   });
   const stage = $("guide3dStage"), card3d = $("guide3dCard");
   if (stage && card3d) {
@@ -1332,7 +1450,25 @@ function openLibraryItem(itemId) {
     stage.onmouseleave = () => { card3d.style.transform = "rotateX(0deg) rotateY(0deg)"; };
   }
   const q = encodeURIComponent(tut.video_search_query || `${tut.name} form tutorial`);
+  const exercises = inferPossibleExercises(tut);
+  const exHtml = exercises.map((ex) => {
+    const prim = (ex.primary_muscles || []).map((m) => `<span class="badge flame">${esc(state.muscle_groups[m]?.label || m)}</span>`).join("");
+    const sec = (ex.secondary_muscles || []).map((m) => `<span class="badge ice">${esc(state.muscle_groups[m]?.label || m)}</span>`).join("");
+    return `<div class="guide-ex-card">
+      <div style="font-weight:700;font-size:14px;margin-bottom:5px">${esc(ex.name)}</div>
+      <div class="row" style="gap:5px;margin-bottom:5px">
+        ${prim ? `<span class="small muted">Primary:</span>${prim}` : ""}
+        ${sec ? `<span class="small muted" style="margin-left:4px">Secondary:</span>${sec}` : ""}
+      </div>
+      ${ex.tip ? `<div class="small muted">${esc(ex.tip)}</div>` : ""}
+    </div>`;
+  }).join("");
+
   $("libTutorialBody").innerHTML = `
+    <div class="tutorial-section">
+      <h4>Possible Exercises on This Machine</h4>
+      <div class="guide-ex-list">${exHtml}</div>
+    </div>
     <div class="tutorial-section"><h4>Seat &amp; Starting Setup</h4><div>${esc(tut.seat_setup)}</div><div class="muted small" style="margin-top:4px"><strong>Start:</strong> ${esc(tut.starting_position)}</div></div>
     <div class="tutorial-section"><h4>Execution Steps</h4><ol style="margin:0;padding-left:18px">${(tut.execution_steps || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
     <div class="grid-2">
@@ -1340,9 +1476,17 @@ function openLibraryItem(itemId) {
       <div class="tutorial-section"><h4>Common Mistakes &amp; Safety</h4><ul style="margin:0;padding-left:18px">${(tut.common_mistakes || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul><div class="small muted" style="margin-top:6px"><strong>Safety:</strong> ${esc(tut.safety_notes)}</div></div>
     </div>
     <div class="row small muted">
-      <span>Muscles: ${(tut.primary_muscles || []).map((m) => state.muscle_groups[m]?.label || m).join(", ")}</span>
+      <span>Primary: ${(tut.primary_muscles || []).map((m) => state.muscle_groups[m]?.label || m).join(", ") || "—"}</span>
       <a class="btn btn-sm" style="margin-left:auto" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">Search Demo Video ↗</a>
     </div>`;
+
+  // Update "+ Add as Station" button state
+  const addStBtn = $("libAddStationBtn");
+  if (addStBtn) {
+    const alreadyExists = state.stations.some((s) => s.id === item.station_id || s.name.toLowerCase() === item.name.toLowerCase());
+    addStBtn.textContent = alreadyExists ? "✓ In Stations" : "+ Add as Station";
+    addStBtn.disabled = alreadyExists;
+  }
 }
 
 function renderLibrary() {
@@ -1428,6 +1572,35 @@ async function generateLibGuide(refresh = false) {
 }
 $("libGenerateBtn").addEventListener("click", () => generateLibGuide(false));
 $("libRefreshBtn").addEventListener("click", () => generateLibGuide(true));
+
+$("libAddStationBtn").addEventListener("click", async () => {
+  const item = (state.machine_library || []).find((x) => x.id === currentLibItemId);
+  if (!item) return;
+  const tut = (item.tutorials || {})[currentLibLang] || Object.values(item.tutorials || {})[0] || {};
+  const name = (tut.name || item.name || "").trim();
+  if (!name) return;
+  const isCardio = /cardio|treadmill|bike|cycle|elliptical|stair|run/i.test(`${name} ${tut.category || ""}`);
+  const btn = $("libAddStationBtn");
+  btn.disabled = true; btn.textContent = "Adding...";
+  try {
+    const fd = new FormData();
+    fd.append("name", name);
+    fd.append("mode", isCardio ? "cardio" : "strength");
+    fd.append("weight_increment", isCardio ? "1" : "2.5");
+    fd.append("primary_muscles", (tut.primary_muscles || []).join(","));
+    fd.append("secondary_muscles", (tut.secondary_muscles || []).join(","));
+    const res = await fetch("/api/stations/create", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not add station");
+    render(data);
+    btn.textContent = "✓ In Stations";
+    showToast(`Added "${name}" to your Stations!`);
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "+ Add as Station";
+    showToast(err.message, true);
+  }
+});
 
 document.querySelectorAll("#libLangSeg button").forEach((b) => {
   b.addEventListener("click", async () => {
@@ -1573,11 +1746,11 @@ async function loadMuscleHeatmap() {
 }
 
 function heatColor(rel) {
-  if (rel <= 0) return "#1f2730";
-  if (rel < 25) return "#3d5318";
-  if (rel < 55) return "#79a823";
-  if (rel < 80) return "#c8ff3e";
-  return "#ff9500";
+  if (rel <= 0) return "#222933";
+  if (rel < 25) return "#4a322d";
+  if (rel < 55) return "#8f4232";
+  if (rel < 80) return "#f06449";
+  return "#f4c95d";
 }
 
 function renderMuscleHeatmap(data) {
@@ -1619,7 +1792,7 @@ function renderMuscleHeatmap(data) {
 }
 
 // Interactive SVG Line Chart Helper
-function drawLineChart(svgEl, tooltipEl, points, color = "#c8ff3e", unit = "") {
+function drawLineChart(svgEl, tooltipEl, points, color = "#f06449", unit = "") {
   if (!points.length) {
     svgEl.classList.add("empty-compact");
     svgEl.setAttribute("viewBox", "0 0 680 52");
@@ -1683,7 +1856,7 @@ $("analyzeInsightsBtn").addEventListener("click", async () => {
 function renderPointsChart() {
   const hist = state.insights.points_history || [];
   const isNorm = selectedPointsMode === "normalized_index";
-  drawLineChart($("pointsChart"), $("pointsTooltip"), hist.map((h) => ({ label: h.date, value: h[selectedPointsMode], extra: isNorm ? `raw ${fmtNum(h.total_points)} pts` : `${h.exercises} stations` })), isNorm ? "#62c8ff" : "#c8ff3e", isNorm ? " idx" : " pts");
+  drawLineChart($("pointsChart"), $("pointsTooltip"), hist.map((h) => ({ label: h.date, value: h[selectedPointsMode], extra: isNorm ? `raw ${fmtNum(h.total_points)} pts` : `${h.exercises} stations` })), isNorm ? "#6db4e8" : "#f06449", isNorm ? " idx" : " pts");
 }
 
 function renderInsights() {
@@ -1746,8 +1919,8 @@ async function loadStationStats() {
 function renderStationStats(data) {
   const st = data.station, isCardio = st.mode === "cardio";
   const metrics = isCardio
-    ? [{ k: "points", label: "Points", unit: " pts", color: "#62c8ff" }, { k: "duration_min", label: "Duration", unit: " min", color: "#c8ff3e" }, { k: "calories", label: "Calories", unit: " cal", color: "#ff9500" }, { k: "additional_weight", label: "Add'l Wt", unit: " kg", color: "#ffd166" }]
-    : [{ k: "e1rm", label: "Est. 1RM", unit: " kg", color: "#c8ff3e" }, { k: "points", label: "Points", unit: " pts", color: "#ff9500" }, { k: "max_weight", label: "Max Weight", unit: " kg", color: "#62c8ff" }, { k: "avg_weight", label: "Avg Weight", unit: " kg", color: "#80ffdb" }, { k: "reps", label: "Reps", unit: " reps", color: "#ffd166" }, { k: "sets", label: "Sets", unit: " sets", color: "#d7b4ff" }];
+    ? [{ k: "points", label: "Points", unit: " pts", color: "#6db4e8" }, { k: "duration_min", label: "Duration", unit: " min", color: "#f06449" }, { k: "calories", label: "Calories", unit: " cal", color: "#f4c95d" }, { k: "additional_weight", label: "Add'l Wt", unit: " kg", color: "#76d6b5" }]
+    : [{ k: "e1rm", label: "Est. 1RM", unit: " kg", color: "#f06449" }, { k: "points", label: "Points", unit: " pts", color: "#f4c95d" }, { k: "max_weight", label: "Max Weight", unit: " kg", color: "#6db4e8" }, { k: "avg_weight", label: "Avg Weight", unit: " kg", color: "#76d6b5" }, { k: "reps", label: "Reps", unit: " reps", color: "#f7b267" }, { k: "sets", label: "Sets", unit: " sets", color: "#b8a8ff" }];
   if (!metrics.some((m) => m.k === selectedStatsMetric)) selectedStatsMetric = metrics[0].k;
   const curM = metrics.find((m) => m.k === selectedStatsMetric);
 

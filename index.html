@@ -24,12 +24,12 @@
     <header class="header">
       <div class="brand" data-goto="home">
         <div class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
             <path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/>
           </svg>
         </div>
         <div>
-          <div class="brand-kicker">Local Gym Diary</div>
+          <div class="brand-kicker">Personal Gym Diary</div>
           <div class="brand-title" id="headerTitle">IronLog</div>
         </div>
       </div>
@@ -44,7 +44,7 @@
       <div class="header-right">
         <select id="globalLangSelect" class="global-lang" title="Language & AI Voice"></select>
         <button class="icon-btn" id="openLibraryBtn" data-tab="library" title="Machine Library & Visual Guides">📖</button>
-        <button class="icon-btn" id="openAssistantBtn" title="Sarvam AI Diary Assistant">✨</button>
+        <button class="icon-btn icon-btn-ai" id="openAssistantBtn" title="Sarvam AI Diary Assistant">✨</button>
         <button class="icon-btn" id="openSettingsBtn" data-tab="data" title="Settings & Backup">⚙️</button>
       </div>
     </header>
@@ -62,104 +62,124 @@
 
     <!-- ==================== TAB 1: HOME ==================== -->
     <section class="view active" id="view-home">
+      <!-- Top Editorial Quote Strip -->
       <div class="quote-banner">
-        <div>
-          <div class="quote-text" id="quoteText">"Discipline is doing what needs to be done, even when you don't feel like doing it."</div>
-          <div class="quote-author" id="quoteAuthor">— Daily Iron Motivation</div>
+        <div class="quote-body">
+          <span class="quote-pulse" aria-hidden="true"></span>
+          <div>
+            <div class="quote-text" id="quoteText">"Discipline is doing what needs to be done, even when you don't feel like doing it."</div>
+            <div class="quote-author" id="quoteAuthor">— Daily Iron Motivation</div>
+          </div>
         </div>
-        <button id="nextQuoteBtn" class="btn-ghost btn-sm" title="Next quote">↻</button>
+        <button id="nextQuoteBtn" class="icon-btn icon-btn-sm" title="Next quote">↻</button>
       </div>
 
-      <!-- Block 1: Compact Streak + Primary Start Workout -->
+      <!-- Bento Hero: Streak + Primary CTA -->
       <div class="home-hero">
         <div class="streak-compact">
           <div class="streak-orb" id="streakOrb">🔥</div>
           <div>
-            <div class="row" style="gap:8px">
+            <div class="hero-eyebrow">Consistency Streak</div>
+            <div class="row" style="gap:10px;align-items:baseline">
               <span class="streak-num" id="streakNum">0 weeks</span>
-              <span class="badge" id="streakStatusBadge">Start</span>
+              <span class="badge flame" id="streakStatusBadge">Start</span>
             </div>
             <div class="small muted" id="streakDesc" style="margin-top:4px">Log a workout to light your flame.</div>
           </div>
         </div>
-        <div class="row">
-          <button id="streakBriefBtn" class="icon-btn" title="Spoken Streak Brief">🔊</button>
-          <button id="homeShareBtn" class="icon-btn" title="Share Streak Card">↗</button>
-          <button id="replayIntroBtn" class="icon-btn" title="Quick Intro Guide">?</button>
-          <button id="homeStartBtn" class="btn-primary btn-lg">Start Workout</button>
+        <div class="hero-actions">
+          <div class="hero-icon-rail">
+            <button id="streakBriefBtn" class="icon-btn" title="Spoken Streak Brief">🔊</button>
+            <button id="homeShareBtn" class="icon-btn" title="Share Streak Card">↗</button>
+            <button id="replayIntroBtn" class="icon-btn" title="Quick Intro Guide">?</button>
+          </div>
+          <button id="homeStartBtn" class="btn-primary btn-lg hero-cta">Start Workout</button>
         </div>
       </div>
-      <div class="ai-note" id="streakBriefBox" style="margin-bottom:14px;margin-top:-6px"></div>
+      <div class="ai-note" id="streakBriefBox" style="margin-bottom:16px;margin-top:-6px"></div>
 
-      <!-- Block 2: Gym Snaps Strip (Front Page) -->
-      <div class="card">
+      <!-- Dribbble 2-Column Bento Row: Daily Burn + Last Workout -->
+      <div class="bento-2">
+        <div class="card bento-card" id="calorieCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Daily Active Burn</div>
+              <div class="card-sub" id="calFormulaSub">Local estimate</div>
+            </div>
+            <div class="row">
+              <span class="badge lime" id="homeBmiBadge">BMI —</span>
+              <label class="pill-toggle">
+                <input type="checkbox" id="restDayToggle" />
+                <span>Rest Day</span>
+              </label>
+            </div>
+          </div>
+          <div id="calRestBanner" class="ai-note" style="margin-top:0;margin-bottom:12px"></div>
+          <div class="cal-ring-row">
+            <div class="cal-ring-wrap">
+              <svg viewBox="0 0 92 92">
+                <circle cx="46" cy="46" r="38" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="8"/>
+                <circle id="calRingArc" cx="46" cy="46" r="38" fill="none" stroke="url(#limeGrad)" stroke-width="8" stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="238.76"/>
+                <defs>
+                  <linearGradient id="limeGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#F4C95D"/>
+                    <stop offset="100%" stop-color="#F06449"/>
+                  </linearGradient>
+                </defs>
+              </svg>
+              <div class="cal-ring-center">
+                <strong id="calPctCenter">0%</strong>
+                <span id="calRemLabel">450 left</span>
+              </div>
+            </div>
+            <div style="flex:1;min-width:190px">
+              <div class="row-between small mono" style="margin-bottom:10px">
+                <span id="calBurnedSummary" style="color:var(--text);font-weight:600">0 / 450 kcal</span>
+                <span class="muted" id="calSplitSummary">0 workout · 0 steps</span>
+              </div>
+              <div class="row">
+                <input id="todayStepsInput" type="number" min="0" max="150000" step="100" placeholder="Today's steps" style="flex:1" />
+                <button id="saveStepsBtn" class="btn-sm">Save</button>
+              </div>
+              <label class="row small muted" style="cursor:pointer;gap:6px;margin-top:8px">
+                <input type="checkbox" id="nonWorkoutStepsCheck" checked style="width:auto;min-height:auto" />
+                Non-workout steps only
+              </label>
+            </div>
+          </div>
+          <details id="activitySplitDetails" style="margin-top:12px;display:none">
+            <summary class="small muted" style="cursor:pointer">Show Activity Split to close remaining kcal</summary>
+            <div id="activitySplitWrap"></div>
+          </details>
+        </div>
+
+        <div class="card bento-card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Last Workout</div>
+              <div class="card-sub">Recent session recap</div>
+            </div>
+            <button class="btn-ghost btn-sm" id="openRetroFromHomeBtn">+ Log Missed</button>
+          </div>
+          <div id="lastWorkoutBox" class="bento-grow"></div>
+        </div>
+      </div>
+
+      <!-- Gym Snaps Story Strip -->
+      <div class="card snaps-card">
         <div class="card-head">
-          <div class="card-title">Gym Snaps</div>
+          <div>
+            <div class="card-title">Gym Snaps</div>
+            <div class="card-sub">Progress shots &amp; shareable streak stories</div>
+          </div>
           <div class="row">
             <input id="snapFileInput" type="file" accept="image/*" capture="environment" hidden />
-            <input id="snapCaptionInput" placeholder="Caption (optional)..." style="width:150px;min-height:36px;padding:4px 10px;font-size:12px" />
-            <button type="button" id="autoCaptionSnapBtn" class="btn-ghost btn-sm" title="Auto-caption with Sarvam Vision">✨</button>
-            <button type="button" id="uploadSnapBtn" class="btn-sm">+ Snap</button>
+            <input id="snapCaptionInput" placeholder="Caption (optional)..." class="snap-cap-input" />
+            <button type="button" id="autoCaptionSnapBtn" class="icon-btn icon-btn-sm" title="Auto-caption with Sarvam Vision">✨</button>
+            <button type="button" id="uploadSnapBtn" class="btn-sm btn-lime-soft">+ Snap</button>
           </div>
         </div>
         <div class="snap-strip" id="snapGallery"></div>
-      </div>
-
-      <!-- Block 3: Daily Calorie Ring + Steps (Activity Split collapsed) -->
-      <div class="card" id="calorieCard">
-        <div class="card-head">
-          <div>
-            <div class="card-title">Daily Active Burn &amp; Health</div>
-            <div class="card-sub" id="calFormulaSub">Local estimate</div>
-          </div>
-          <div class="row">
-            <span class="badge" id="homeBmiBadge">BMI —</span>
-            <label class="row small muted" style="cursor:pointer;gap:6px">
-              <input type="checkbox" id="restDayToggle" style="width:auto;min-height:auto" />
-              Rest Day
-            </label>
-          </div>
-        </div>
-        <div id="calRestBanner" class="ai-note" style="margin-top:0;margin-bottom:12px"></div>
-        <div class="cal-ring-row">
-          <div class="cal-ring-wrap">
-            <svg viewBox="0 0 92 92">
-              <circle cx="46" cy="46" r="38" fill="none" stroke="#1f2730" stroke-width="8"/>
-              <circle id="calRingArc" cx="46" cy="46" r="38" fill="none" stroke="#c8ff3e" stroke-width="8" stroke-linecap="round" stroke-dasharray="238.76" stroke-dashoffset="238.76"/>
-            </svg>
-            <div class="cal-ring-center">
-              <strong id="calPctCenter">0%</strong>
-              <span id="calRemLabel">450 left</span>
-            </div>
-          </div>
-          <div style="flex:1;min-width:210px">
-            <div class="row-between small mono" style="margin-bottom:8px">
-              <span id="calBurnedSummary">0 / 450 kcal</span>
-              <span class="muted" id="calSplitSummary">0 workout · 0 steps</span>
-            </div>
-            <div class="row">
-              <input id="todayStepsInput" type="number" min="0" max="150000" step="100" placeholder="Today's steps" style="flex:1" />
-              <button id="saveStepsBtn" class="btn-sm">Save Steps</button>
-            </div>
-            <label class="row small muted" style="cursor:pointer;gap:6px;margin-top:6px">
-              <input type="checkbox" id="nonWorkoutStepsCheck" checked style="width:auto;min-height:auto" />
-              Non-workout steps only
-            </label>
-          </div>
-        </div>
-        <details id="activitySplitDetails" style="margin-top:10px;display:none">
-          <summary class="small muted" style="cursor:pointer">Show Activity Split to close remaining kcal</summary>
-          <div id="activitySplitWrap"></div>
-        </details>
-      </div>
-
-      <!-- Block 3: Last Workout Summary -->
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">Last Workout</div>
-          <button class="btn-ghost btn-sm" id="openRetroFromHomeBtn">+ Log Missed</button>
-        </div>
-        <div id="lastWorkoutBox"></div>
       </div>
 
       <!-- Below the Fold: Onboarding, Extended Streak History & Motivation Quote -->
@@ -206,14 +226,19 @@
         <button id="logMissedBtn" class="btn-sm">+ Log Missed</button>
       </div>
 
-      <div id="workoutIdleState" class="card" style="text-align:center;padding:34px 20px">
-        <div style="font-size:20px;font-weight:800;margin-bottom:6px">Ready when you are</div>
-        <div class="muted small" style="max-width:380px;margin:0 auto 18px">
-          Start a live timer or log a past session retroactively.
+      <div id="workoutIdleState" class="card workout-launchpad">
+        <div class="launchpad-ring" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+            <path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"/>
+          </svg>
         </div>
-        <div class="row" style="justify-content:center">
+        <div class="launchpad-title">Ready when you are</div>
+        <div class="muted small launchpad-sub">
+          Launch a live timer to log sets, track rest automatically, or add a past session retroactively.
+        </div>
+        <div class="row" style="justify-content:center;gap:12px">
           <button id="workoutStartBtn" class="btn-primary btn-lg">Start Workout</button>
-          <button id="workoutRetroBtn" class="btn-lg">Log Past</button>
+          <button id="workoutRetroBtn" class="btn-lg btn-surface">Log Past</button>
         </div>
       </div>
 
@@ -397,7 +422,7 @@
               <div class="body-card">
                 <div class="stat-label">Front</div>
                 <svg viewBox="0 0 180 360" id="svgBodyFront">
-                  <circle cx="90" cy="30" r="18" fill="#182028"/><rect x="82" y="48" width="16" height="14" rx="4" fill="#182028"/>
+                  <circle cx="90" cy="30" r="18" fill="#252e3a"/><rect x="82" y="48" width="16" height="14" rx="4" fill="#252e3a"/>
                   <path class="muscle-path" data-muscle="chest" d="M56,68 Q90,62 124,68 L120,104 Q90,112 60,104 Z"/>
                   <path class="muscle-path" data-muscle="front_delts" d="M40,68 Q48,58 58,66 L56,94 L42,92 Z"/>
                   <path class="muscle-path" data-muscle="front_delts" d="M140,68 Q132,58 122,66 L124,94 L138,92 Z"/>
@@ -419,7 +444,7 @@
               <div class="body-card">
                 <div class="stat-label">Back</div>
                 <svg viewBox="0 0 180 360" id="svgBodyBack">
-                  <circle cx="90" cy="30" r="18" fill="#182028"/>
+                  <circle cx="90" cy="30" r="18" fill="#252e3a"/>
                   <path class="muscle-path" data-muscle="traps" d="M64,56 Q90,46 116,56 L108,82 L72,82 Z"/>
                   <path class="muscle-path" data-muscle="rear_delts" d="M40,66 Q48,58 60,66 L58,92 L42,92 Z"/>
                   <path class="muscle-path" data-muscle="rear_delts" d="M140,66 Q132,58 120,66 L122,92 L138,92 Z"/>
@@ -530,6 +555,7 @@
             <div class="small muted" id="libDetailMeta"></div>
           </div>
           <div class="row">
+            <button id="libAddStationBtn" class="btn-primary btn-sm" title="Add this machine directly to your Stations">+ Add as Station</button>
             <div class="seg" id="libLangSeg">
               <button data-llang="en-IN" class="active">EN</button>
               <button data-llang="hi-IN">HI</button>

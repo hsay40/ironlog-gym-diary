@@ -654,9 +654,12 @@ class SarvamService:
             '  "breathing": string,\n'
             '  "common_mistakes": [string],\n'
             '  "safety_notes": string,\n'
-            '  "video_search_query": string\n'
+            '  "video_search_query": string,\n'
+            '  "possible_exercises": [\n'
+            '    { "name": string, "primary_muscles": [string], "secondary_muscles": [string], "tip": string }\n'
+            '  ]\n'
             "}\n"
-            "Keep instructions concise, actionable, and natural for gym users."
+            "List 3 to 5 real exercises that can be performed on this machine (from standard to variations), using the valid muscle IDs above. Keep instructions concise, actionable, and natural for gym users."
         )
         user_msg = f"Machine: {machine_name} (Mode: {mode}). {extra_context}".strip()
         client = self._client()
@@ -687,6 +690,16 @@ class SarvamService:
                 "common_mistakes": [str(s).strip() for s in (tut.get("common_mistakes") or []) if str(s).strip()][:6],
                 "safety_notes": str(tut.get("safety_notes") or "").strip(),
                 "video_search_query": str(tut.get("video_search_query") or f"{machine_name} proper form tutorial").strip(),
+                "possible_exercises": [
+                    {
+                        "name": str(ex.get("name") or "").strip(),
+                        "primary_muscles": [str(m).strip().lower() for m in (ex.get("primary_muscles") or []) if m],
+                        "secondary_muscles": [str(m).strip().lower() for m in (ex.get("secondary_muscles") or []) if m],
+                        "tip": str(ex.get("tip") or "").strip(),
+                    }
+                    for ex in (tut.get("possible_exercises") or [])
+                    if isinstance(ex, dict) and str(ex.get("name") or "").strip()
+                ][:6],
             },
             "language": language,
             "model": CHAT_MODEL,
@@ -731,6 +744,7 @@ class SarvamService:
             "common_mistakes": tr.get("common_mistakes") if isinstance(tr.get("common_mistakes"), list) else (tutorial.get("common_mistakes") or []),
             "safety_notes": str(tr.get("safety_notes") or tutorial.get("safety_notes") or ""),
             "video_search_query": tutorial.get("video_search_query") or "",
+            "possible_exercises": tr.get("possible_exercises") if isinstance(tr.get("possible_exercises"), list) and tr.get("possible_exercises") else (tutorial.get("possible_exercises") or []),
         }
         out = {"tutorial": merged, "language": target_language, "model": CHAT_MODEL}
         self._cache_set(cache_key, out, "tutorial_translate")

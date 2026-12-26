@@ -633,11 +633,74 @@
       return jsonRes({ text: r.text, language: body.language || "en-IN", cached: false });
     }
     if (path === "/api/library/generate") {
-      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b", response_format: { type: "json_object" }, reasoning_effort: "none", max_tokens: 700, messages: [{ role: "user", content: `Create gym machine tutorial JSON for "${body.name}" with keys name,category,primary_muscles,secondary_muscles,seat_setup,starting_position,execution_steps,breathing,common_mistakes,safety_notes,video_search_query.` }] } });
-      const tut = JSON.parse(r.text);
-      const item = { id: uid(), station_id: body.station_id || null, name: tut.name || body.name, personal_seat_setting: "", personal_notes: "", tutorials: { [body.language || "en-IN"]: tut }, audio_cache: {}, updatedAt: nowIso() };
-      d.machine_library.push(item); saveData(d);
-      return jsonRes({ item, tutorial: tut, language: body.language || "en-IN", cached: false, state: await buildState(d) });
+      const muscleIds = Object.keys(MUSCLE_GROUPS).join(", ");
+      const r = await callSarvamFn({
+        action: "chat",
+        payload: {
+          model: "sarvam-105b",
+          response_format: { type: "json_object" },
+          reasoning_effort: "none",
+          temperature: 0.3,
+          max_tokens: 950,
+          messages: [{
+            role: "user",
+            content: `Create a gym machine tutorial JSON for "${body.name}" (mode: ${body.mode || "strength"}) in ${LANGS[body.language]?.label || "English"}. Valid muscle IDs: ${muscleIds}. Return ONLY JSON with keys: name, category, primary_muscles (array), secondary_muscles (array), seat_setup, starting_position, execution_steps (array), breathing, common_mistakes (array), safety_notes, video_search_query, possible_exercises (array of 3-5 objects with name, primary_muscles, secondary_muscles, tip).`,
+          }],
+        },
+      });
+      const tut = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      const lang = body.language || "en-IN";
+      let item = (d.machine_library || []).find((x) => (body.station_id && x.station_id === body.station_id) || (x.name || "").toLowerCase() === String(body.name || "").toLowerCase());
+      if (item) {
+        item.tutorials = item.tutorials || {};
+        item.tutorials[lang] = tut;
+        if (body.station_id) item.station_id = body.station_id;
+        item.updatedAt = nowIso();
+      } else {
+        item = { id: uid(), station_id: body.station_id || null, name: tut.name || body.name, personal_seat_setting: "", personal_notes: "", tutorials: { [lang]: tut }, audio_cache: {}, updatedAt: nowIso() };
+        d.machine_library.push(item);
+      }
+      saveData(d);
+      return jsonRes({ item, tutorial: tut, language: lang, cached: false, state: await buildState(d) });
+    }
+    if (path === "/api/library/translate") {
+      const item = (d.machine_library || []).find((x) => x.id === body.id);
+      if (!item) return jsonRes({ error: "Machine guide not found." }, 404);
+      const targetLang = body.target_language || "hi-IN";
+      if (item.tutorials && item.tutorials[targetLang]) {
+        return jsonRes({ item, tutorial: item.tutorials[targetLang], language: targetLang, cached: true });
+      }
+      const src = (item.tutorials || {})["en-IN"] || Object.values(item.tutorials || {})[0];
+      if (!src) return jsonRes({ error: "Generate a guide first before translating." }, 400);
+      const cfg = LANGS[targetLang] || LANGS["hi-IN"];
+      const r = await callSarvamFn({
+        action: "chat",
+        payload: {
+          model: "sarvam-105b",
+          response_format: { type: "json_object" },
+          reasoning_effort: "none",
+          temperature: 0.2,
+          max_tokens: 950,
+          messages: [{
+            role: "user",
+            content: `Translate this gym machine tutorial JSON into ${cfg.label}. Keep all JSON keys exact, keep muscle IDs in English snake_case, and keep video_search_query in English.\nSOURCE JSON:\n${JSON.stringify(src)}`,
+          }],
+        },
+      });
+      const tr = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      const merged = {
+        ...src,
+        ...tr,
+        primary_muscles: src.primary_muscles || [],
+        secondary_muscles: src.secondary_muscles || [],
+        video_search_query: src.video_search_query || "",
+        possible_exercises: Array.isArray(tr.possible_exercises) && tr.possible_exercises.length ? tr.possible_exercises : (src.possible_exercises || []),
+      };
+      item.tutorials = item.tutorials || {};
+      item.tutorials[targetLang] = merged;
+      item.updatedAt = nowIso();
+      saveData(d);
+      return jsonRes({ item, tutorial: merged, language: targetLang, cached: false });
     }
     if (path === "/api/library/save") { const item = d.machine_library.find((x) => x.id === body.id); if (item) { item.personal_seat_setting = body.personal_seat_setting || ""; item.personal_notes = body.personal_notes || ""; item.updatedAt = nowIso(); saveData(d); } return jsonRes(await buildState(d)); }
     if (path === "/api/library/delete") { d.machine_library = d.machine_library.filter((x) => x.id !== body.id); saveData(d); return jsonRes(await buildState(d)); }
