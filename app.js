@@ -489,7 +489,7 @@ function renderHome() {
           <div class="entry-meta">${fmtShortDur(s.duration_sec)} · ${s.exercise_count} stations · ${s.total_sets} sets</div>
         </div>
         <div class="row">
-          <span class="mono small" style="color:var(--lime);font-weight:700">${fmtNum(s.total_points)} pts</span>
+          <span class="mono small" style="color:var(--coral);font-weight:700">${fmtNum(s.total_points)} pts</span>
           <button class="btn-ghost btn-sm" data-sdel="${esc(s.id)}" style="color:#ff8e99">×</button>
         </div>
       </div>`).join("")}</div>`;
@@ -1895,7 +1895,7 @@ function renderMuscleHeatmap(data) {
       <div style="font-size:20px;font-weight:800;margin-bottom:6px">${esc(m.label)}</div>
       <div class="grid-2" style="margin-bottom:10px">
         <div><span class="stat-label">Sets</span><div class="mono" style="font-size:18px;font-weight:700">${m.sets}</div></div>
-        <div><span class="stat-label">Rel. Load</span><div class="mono" style="font-size:18px;font-weight:700;color:var(--lime)">${m.relative_load}%</div></div>
+        <div><span class="stat-label">Rel. Load</span><div class="mono" style="font-size:18px;font-weight:700;color:var(--coral)">${m.relative_load}%</div></div>
         <div><span class="stat-label">Volume</span><div class="mono">${fmtNum(m.volume, 0)} kg</div></div>
         <div><span class="stat-label">Last Trained</span><div class="mono">${esc(m.last_trained || "—")}</div></div>
       </div>
@@ -2046,7 +2046,7 @@ function renderStationStats(data) {
   const pills = metrics.map((m) => `<button class="btn-sm ${m.k === selectedStatsMetric ? "btn-primary" : ""}" data-smetric="${m.k}">${esc(m.label)}</button>`).join("");
   const rows = [...data.series].reverse().map((r) => isCardio
     ? `<tr><td class="mono">${esc(r.date)}</td><td>${fmtNum(r.duration_min, 0)}m</td><td>${fmtNum(r.calories, 0)}</td><td>${fmtNum(r.additional_weight)} kg</td><td class="mono">${fmtNum(r.points)}</td></tr>`
-    : `<tr><td class="mono">${esc(r.date)}</td><td>${r.sets}</td><td>${r.reps}</td><td>${fmtNum(r.avg_weight)} / ${fmtNum(r.max_weight)} kg</td><td class="mono" style="color:var(--lime)">${fmtNum(r.e1rm)} kg</td><td class="mono">${fmtNum(r.points)}</td></tr>`
+    : `<tr><td class="mono">${esc(r.date)}</td><td>${r.sets}</td><td>${r.reps}</td><td>${fmtNum(r.avg_weight)} / ${fmtNum(r.max_weight)} kg</td><td class="mono" style="color:var(--coral)">${fmtNum(r.e1rm)} kg</td><td class="mono">${fmtNum(r.points)}</td></tr>`
   ).join("");
 
   $("stationStatsBody").innerHTML = `
@@ -2092,7 +2092,7 @@ function updateCalc() {
   const e1rm = reps === 1 ? total : total * (1 + reps / 30);
   $("calcResult1rm").textContent = `${fmtNum(e1rm)} kg`;
   $("calcResultPts").textContent = fmtNum(sets * total * (1 + reps / 30));
-  $("calcZonesBody").innerHTML = [[95,"1–2 reps (Peak)"],[90,"2–4 reps (Max Strength)"],[85,"4–6 reps (Strength)"],[80,"6–8 reps (Strength/Size)"],[75,"8–10 reps (Hypertrophy)"],[70,"10–12 reps (Volume)"],[65,"12–15 reps (Endurance)"],[60,"15+ reps (Control)"]].map(([p, d]) => `<tr><td class="mono"><strong>${p}%</strong></td><td class="mono" style="color:var(--lime)">${fmtNum(e1rm * p / 100)} kg</td><td class="muted">${d}</td></tr>`).join("");
+  $("calcZonesBody").innerHTML = [[95,"1–2 reps (Peak)"],[90,"2–4 reps (Max Strength)"],[85,"4–6 reps (Strength)"],[80,"6–8 reps (Strength/Size)"],[75,"8–10 reps (Hypertrophy)"],[70,"10–12 reps (Volume)"],[65,"12–15 reps (Endurance)"],[60,"15+ reps (Control)"]].map(([p, d]) => `<tr><td class="mono"><strong>${p}%</strong></td><td class="mono" style="color:var(--coral)">${fmtNum(e1rm * p / 100)} kg</td><td class="muted">${d}</td></tr>`).join("");
 }
 ["calcWeight","calcAddWeight","calcReps","calcSets"].forEach((id) => $(id).addEventListener("input", updateCalc));
 $("calcPresetStation").addEventListener("change", async (e) => {
