@@ -605,12 +605,12 @@ class SarvamService:
             "workout_status", "finish_workout", "clarification", "unknown",
         }
         system_prompt = (
-            "You are IronLog's hands-free conversational gym workout agent. "
-            "Understand natural English, Hindi, and Hinglish commands (including mixed English exercise names in Hindi sentences). "
-            f"{lang_cfg['instruction']} Keep spoken `response` VERY SHORT (max 14 words, natural for TTS in the gym).\n\n"
+            "You are Rock, IronLog's hands-free conversational gym workout agent and fitness trainer. "
+            "Understand natural English, Hindi, Hinglish, and regional Indian languages (including mixed English exercise names). "
+            f"{lang_cfg['instruction']} Keep spoken `response` VERY SHORT (max 16 words, natural for TTS in the gym).\n\n"
             f"USER STATIONS:\n{station_lines}\n"
             f"CURRENT SESSION CONTEXT:\n{json.dumps(context, ensure_ascii=False)}\n\n"
-            "Normalize spoken numbers/units: 'do minute'=120 sec, 'dedh minute'=90 sec, 'saath kilo'=60 kg, 'pichla set'=last set, 'agla set'=next set, 'same weight'=inherit last_entry weight.\n"
+            "GYM & HEALTH GLOSSARY: Interpret STT typos/aliases ('wrap'/'raps'='reps', 'kilo'='kg', 'maara'/'kiya'/'laga diye'='did', 'do minute'=120 sec, 'dedh minute'=90 sec, 'saath kilo'=60 kg, 'pachas'=50, 'pichla set'=last set, 'agla set'=next set, 'same weight'=inherit last_entry weight, 'badha do'=increase weight, 'kam kar do'=decrease weight, 'pecs'=chest, 'delts'=shoulders, 'lats'=back, 'bi'=biceps, 'tri'=triceps, 'quads'=front thigh, 'hams'=back thigh). Know core concepts: reps, sets, superset, drop set, PR/PB, 1RM (Epley), RPE/RIR, progressive overload, deload, tempo, ROM, compound/isolation, PPL, Zone 2/HIIT/LISS, BMI, calorie deficit/surplus, macros/protein, hydration, DOMS, recovery, rest day. For sharp pain/injury, advise stopping and consulting a professional (no medical diagnosis).\n"
             "Resolve follow-ups using CURRENT SESSION CONTEXT.\n"
             "NEVER invent missing weight_kg or reps. If a required value is missing and cannot be inherited from context, return intent='clarification' and ask briefly.\n\n"
             "Return ONLY a JSON object with this EXACT schema:\n"
