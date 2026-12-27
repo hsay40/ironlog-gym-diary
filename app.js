@@ -311,7 +311,11 @@ function render(next) {
     $("detectStationBtn").style.display = "inline-flex";
     $("detectStationBtn").title = state.ai?.ready ? "Auto-detect machine from photo" : "Enable AI in Settings to auto-detect";
   }
-  if ($("autoCaptionSnapBtn")) $("autoCaptionSnapBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+  if ($("autoCaptionSnapBtn")) {
+    $("autoCaptionSnapBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
+    $("autoCaptionSnapBtn").disabled = !Boolean(pendingSnapFile);
+    $("autoCaptionSnapBtn").title = pendingSnapFile ? "Auto-caption photo with Sarvam Vision" : "Pick a snap photo first";
+  }
   if ($("quickLogMicBtn")) {
     $("quickLogMicBtn").style.display = state.ai?.ready ? "inline-flex" : "none";
     $("quickLogMicBtn").disabled = !hasActive;
@@ -377,15 +381,19 @@ $("globalLangSelect").addEventListener("change", (e) => {
 // Home & Streaks
 // ---------------------------------------------------------------------------
 
+function plural(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 function renderWeekBars(container, weeks, limit = null) {
   const list = limit ? weeks.slice(-limit) : weeks;
   const maxW = Math.max(1, ...list.map((w) => w.workouts || 0));
   container.innerHTML = list.map((w) => {
     const pct = w.workouts > 0 ? Math.max(18, Math.round((w.workouts / maxW) * 100)) : (w.frozen ? 60 : 0);
     const cls = `wbar-col${w.frozen ? " frozen" : ""}${w.is_current ? " current" : ""}`;
-    const label = w.frozen && !w.workouts ? "❄️" : (w.workouts ? `${w.workouts}` : "·");
+    const label = w.frozen && !w.workouts ? "❄️" : (w.workouts ? `${w.workouts}×` : "—");
     return `
-      <div class="${cls}" title="${esc(w.week)}: ${w.workouts} workouts, ${Math.round(w.points)} pts${w.frozen ? " · FROZEN" : ""}">
+      <div class="${cls}" title="${esc(w.week)}: ${plural(w.workouts, "workout", "workouts")}, ${Math.round(w.points)} pts${w.frozen ? " · FROZEN" : ""}">
         <div class="wbar-val">${label}</div>
         <div class="wbar-track"><div class="wbar-fill" style="height:${pct}%"></div></div>
         <div class="wbar-label">${esc(w.label)}</div>
@@ -467,7 +475,7 @@ function renderHome() {
       <div class="row-between" style="margin-bottom:8px">
         <div>
           <div style="font-weight:700;font-size:15px">${esc(lw.date)} ${lw.retroactive ? `<span class="badge">Past</span>` : ""}</div>
-          <div class="small muted mono">${fmtShortDur(lw.duration_sec)} · ${lw.exercise_count} stations · ${lw.total_sets} sets</div>
+          <div class="small muted mono">${fmtShortDur(lw.duration_sec)} · ${plural(lw.exercise_count, "station", "stations")} · ${plural(lw.total_sets, "set", "sets")}</div>
         </div>
         <div class="badge lime">${fmtNum(lw.total_points)} pts</div>
       </div>
@@ -486,7 +494,7 @@ function renderHome() {
       <div class="entry-row" style="cursor:pointer" data-sid="${esc(s.id)}">
         <div>
           <div class="entry-title">${esc(s.date)} ${s.retroactive ? `<span class="badge">Retro</span>` : ""}</div>
-          <div class="entry-meta">${fmtShortDur(s.duration_sec)} · ${s.exercise_count} stations · ${s.total_sets} sets</div>
+          <div class="entry-meta">${fmtShortDur(s.duration_sec)} · ${plural(s.exercise_count, "station", "stations")} · ${plural(s.total_sets, "set", "sets")}</div>
         </div>
         <div class="row">
           <span class="mono small" style="color:var(--coral);font-weight:700">${fmtNum(s.total_points)} pts</span>
@@ -544,7 +552,7 @@ function renderDailyCalories() {
     $("homeBmiBadge").textContent = `BMI ${bmiInfo.bmi} · ${bmiInfo.label}`;
     $("homeBmiBadge").className = `badge ${bmiInfo.cls}`;
   }
-  $("calFormulaSub").textContent = `${c.body_weight_kg} kg · ${state.profile.height_cm || 170} cm · MET ${c.strength_met}`;
+  $("calFormulaSub").textContent = `${c.body_weight_kg} kg · ${state.profile.height_cm || 170} cm · Strength MET ${c.strength_met}`;
   const circ = 238.76;
   const pct = c.rest_day ? 100 : Math.min(100, Math.max(0, c.completion_pct || 0));
   $("calRingArc").setAttribute("stroke-dashoffset", (circ * (1 - pct / 100)).toFixed(2));

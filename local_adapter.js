@@ -304,7 +304,7 @@
     });
     const tot = round2(sp + cp);
     const spct = tot > 0 ? round2((sp / tot) * 100) : 0;
-    const dur = s.is_active ? Math.max(0, Math.floor((Date.now() - new Date(s.started_at).getTime()) / 1000) - (s.paused_sec || 0)) : (s.duration_sec || 0);
+    const dur = s.is_active ? Math.min(14400, Math.max(0, Math.floor((Date.now() - new Date(s.started_at).getTime()) / 1000) - (s.paused_sec || 0))) : Math.min(14400, s.duration_sec || 0);
     return { ...s, duration_sec: dur, total_points: tot, strength_points: round2(sp), cardio_points: round2(cp), strength_pct: spct, cardio_pct: round2(100 - spct), exercise_count: sids.size || entries.length, entry_count: entries.length, total_sets: sets, total_volume: round2(vol), last_logged_at: entries.length ? entries[entries.length - 1].logged_at : "" };
   }
 
@@ -407,6 +407,20 @@
       return { station_id: st.id, name: st.name, number: st.number || "", mode: st.mode, archived: Boolean(st.archived), sessions: stSessions.length, pb: { max_e1rm: max1rm, max_weight: maxWt, max_points: maxPts }, deltas: {}, progression_status: progressions[st.id]?.status || "—" };
     }).filter(Boolean);
 
+    // Real remaining seconds until end of Sunday (weekly) and end of today (daily)
+    const nowDt = new Date();
+    const endOfDay = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + 1, 0, 0, 0);
+    const secLeftDay = Math.max(0, Math.floor((endOfDay.getTime() - nowDt.getTime()) / 1000));
+    const daysToEndOfWeek = 7 - ((nowDt.getDay() + 6) % 7); // Mon=7, Sun=1
+    const endOfWeek = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + daysToEndOfWeek, 0, 0, 0);
+    const secLeftWeek = Math.max(0, Math.floor((endOfWeek.getTime() - nowDt.getTime()) / 1000));
+
+    // Median duration resists outliers (e.g. a forgotten 3-hour open timer)
+    const sortedDurs = completed.map((s) => s.duration_sec || 0).filter((n) => n > 0).sort((a, b) => a - b);
+    const medianDur = sortedDurs.length
+      ? (sortedDurs.length % 2 === 1 ? sortedDurs[(sortedDurs.length - 1) / 2] : Math.round((sortedDurs[sortedDurs.length / 2 - 1] + sortedDurs[sortedDurs.length / 2]) / 2))
+      : 0;
+
     return {
       profile: profPublic,
       stations: stationsResolved,
@@ -414,11 +428,11 @@
       recent_sessions: completed.slice(0, 40),
       streaks: {
         mode: d.profile.streak_mode || "weekly",
-        weekly: { streak: wStreak, best: wStreak, status: wStatus, current_week: curWk, current_week_frozen: frozen.has(curWk), workouts_this_week: wkCounts[curWk] || 0, seconds_left: 86400, milestones: [4, 12, 26, 52].map((m) => ({ target: m, unlocked: wStreak >= m })), freezes_available: d.profile.freezes_available ?? 2 },
-        daily: { streak: completed.some((s) => s.date === tIso) ? 1 : 0, best: completed.length ? 1 : 0, status: completed.some((s) => s.date === tIso) ? "active" : "broken", seconds_left: 3600, milestones: [7, 14, 30, 100].map((m) => ({ target: m, unlocked: false })) },
+        weekly: { streak: wStreak, best: wStreak, status: wStatus, current_week: curWk, current_week_frozen: frozen.has(curWk), workouts_this_week: wkCounts[curWk] || 0, seconds_left: secLeftWeek, milestones: [4, 12, 26, 52].map((m) => ({ target: m, unlocked: wStreak >= m })), freezes_available: d.profile.freezes_available ?? 2 },
+        daily: { streak: completed.some((s) => s.date === tIso) ? 1 : 0, best: completed.length ? 1 : 0, status: completed.some((s) => s.date === tIso) ? "active" : "broken", seconds_left: secLeftDay, milestones: [7, 14, 30, 100].map((m) => ({ target: m, unlocked: false })) },
         weeks_history: weeksHist,
       },
-      dashboard: { workouts_this_week: wkCounts[curWk] || 0, workouts_this_month: completed.filter((s) => s.date.startsWith(tIso.slice(0, 7))).length, total_workouts: completed.length, typical_duration_sec: completed.length ? Math.round(completed.reduce((a, s) => a + s.duration_sec, 0) / completed.length) : 0, last_workout: completed[0] || null, onboarding: { has_station: d.stations.length > 0, started_workout: d.sessions.length > 0, logged_first_set: d.sessions.some((s) => (s.entries || []).length > 0), all_done: d.stations.length > 0 && d.sessions.some((s) => (s.entries || []).length > 0) } },
+      dashboard: { workouts_this_week: wkCounts[curWk] || 0, workouts_this_month: completed.filter((s) => s.date.startsWith(tIso.slice(0, 7))).length, total_workouts: completed.length, typical_duration_sec: medianDur, last_workout: completed[0] || null, onboarding: { has_station: d.stations.length > 0, started_workout: d.sessions.length > 0, logged_first_set: d.sessions.some((s) => (s.entries || []).length > 0), all_done: d.stations.length > 0 && d.sessions.some((s) => (s.entries || []).length > 0) } },
       insights: { points_history: [...completed].reverse().map((s) => ({ session_id: s.id, date: s.date, total_points: s.total_points, normalized_index: 100, exercises: s.exercise_count })), heatmap, overall: { total_workouts: completed.length, total_weight_moved: round2(completed.reduce((a, s) => a + s.total_volume, 0)), total_time_sec: completed.reduce((a, s) => a + s.duration_sec, 0), avg_workouts_per_week: completed.length, total_points: round2(completed.reduce((a, s) => a + s.total_points, 0)) }, station_pbs: stationPbs },
       progressions, daily_calories, muscle_groups: MUSCLE_GROUPS, machine_library: d.machine_library || [],
       snaps: snapsResolved.filter((sn) => sn.url), chat: d.chat || [],
@@ -733,6 +747,19 @@
       const lastW = completed[0];
       const stationNames = d.stations.filter((s) => !s.archived).map((s) => s.name).join(", ") || "none yet";
       const recentSummary = completed.slice(0, 5).map((s) => `${s.date}: ${[...new Set((s.entries || []).map((e) => e.station_name))].slice(0, 3).join(", ")} (${(s.entries || []).reduce((a, e) => a + (e.sets || 1), 0)} sets)`).join(" | ") || "none yet";
+      // Compute PRs across BOTH completed sessions AND active session so Ronnie never misses a just-logged set!
+      const prByStation = {};
+      d.sessions.forEach((s) => (s.entries || []).forEach((e) => {
+        if (e.mode !== "strength") return;
+        const k = e.station_name || e.exercise_name || "Exercise";
+        const cur = prByStation[k] || { max_wt: 0, max_e1rm: 0 };
+        const totW = (e.weight || 0) + (e.additional_weight || 0);
+        if (totW > cur.max_wt) cur.max_wt = totW;
+        if ((e.e1rm || 0) > cur.max_e1rm) cur.max_e1rm = e.e1rm;
+        prByStation[k] = cur;
+      }));
+      const prSummary = Object.entries(prByStation).map(([k, v]) => `${k}: max ${v.max_wt} kg (est 1RM ${v.max_e1rm} kg)`).join("; ") || "none yet";
+      const activeSummary = activeSess ? (activeSess.entries || []).map((e) => `${e.exercise_name || e.station_name} ${e.sets}x${e.reps}@${e.weight}kg`).join(", ") || "0 sets so far" : "No";
       const coachSys =
         `You are Ronnie, the built-in gym trainer mascot inside IronLog (a personal local-first gym training diary). ` +
         `Your iconic catchphrases are "Yeah buddy!" and "Light weight, baby!" — weave them in naturally to motivate the lifter without overdoing it. ` +
@@ -742,11 +769,12 @@
         `FULL APP MAP (help users navigate accurately): ` +
         `Home tab = Streak counter, Start Workout, Gym Snaps (+ Snap & × Delete), Daily Active Burn calorie ring & steps, Last Workout, Onboarding. ` +
         `Workout tab = Live timer, manual station logging (with Exercise picker, inline Inc kg & ± weight step buttons), Rest countdown timer, + Log Missed. ` +
-        `Stations tab = Add/edit/archive machines (10 starter machines with offline illustrations pre-loaded), muscle tags, Auto-Detect photo. ` +
+        `Stations tab = Add/edit/archive machines (10 starter machines with real photos pre-loaded), muscle tags, Auto-Detect photo. ` +
         `Insights tab = Overview (workload chart, heatmap), PRs (all-time records), Muscles (interactive body heatmap), Station (per-machine charts), 1RM (Epley calculator). ` +
         `Top header icons = Book (Machine Library with animated visual guides, possible exercises with primary/secondary muscles, 12-language switch, audio coaching, + Add as Station), Sparkle (Ronnie AI Coach), Gear (Profile, BMI height/weight, daily calorie target, Language, Sarvam API key/voice, Export/Import JSON & CSV). ` +
         `Floating Ronnie avatar button = tap to talk hands-free (12 Indian languages) or open chat icon to type/view history. ` +
-        `User stations: ${stationNames}. Active workout: ${activeSess ? `Yes (${(activeSess.entries || []).length} entries logged)` : "No"}. ` +
+        `User stations: ${stationNames}. Active workout: ${activeSummary}. ` +
+        `Personal Records (incl. active session): ${prSummary}. ` +
         `Last 5 workouts: ${recentSummary}.`;
       const history = (d.chat || []).slice(-8).map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") }));
       const messages = [{ role: "system", content: coachSys }, ...history, { role: "user", content: String(body.message || "").trim() }];
