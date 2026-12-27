@@ -1071,6 +1071,13 @@ class DiaryHandler(BaseHTTPRequestHandler):
             if target.is_file():
                 self.send_bytes(target.read_bytes(), "image/png", cache="public, max-age=86400")
                 return
+        if path.startswith("/stations/"):
+            filename = path[len("/stations/"):]
+            if re.fullmatch(r"[a-z0-9_-]+\.jpg", filename):
+                target = (BASE_DIR / "stations" / filename).resolve()
+                if target.is_file():
+                    self.send_bytes(target.read_bytes(), "image/jpeg", cache="public, max-age=86400")
+                    return
         if path.startswith("/uploads/ai_audio/"):
             filename = path[len("/uploads/ai_audio/"):]
             if not re.fullmatch(r"[a-zA-Z0-9._-]+\.mp3", filename) or not AI_AUDIO_DIR.exists():

@@ -748,6 +748,21 @@ function getStationExercises(st) {
   return [st.name];
 }
 
+function getStationPhotoUrl(st) {
+  const n = `${st.name || ""}`.toLowerCase();
+  if (/incline/.test(n)) return "/stations/incline.jpg";
+  if (/bench|chest/.test(n)) return "/stations/bench.jpg";
+  if (/lat|pulldown/.test(n)) return "/stations/latpull.jpg";
+  if (/row|cable/.test(n)) return "/stations/row.jpg";
+  if (/shoulder|overhead|ohp/.test(n)) return "/stations/shoulder.jpg";
+  if (/leg press/.test(n)) return "/stations/legpress.jpg";
+  if (/squat|rack/.test(n)) return "/stations/squat.jpg";
+  if (/curl|bicep/.test(n)) return "/stations/curl.jpg";
+  if (/tricep|pushdown/.test(n)) return "/stations/tricep.jpg";
+  if (/treadmill|bike|cycle|run|cardio|elliptical/.test(n)) return "/stations/treadmill.jpg";
+  return null;
+}
+
 function renderStations() {
   const archivedCount = state.stations.filter((st) => st.archived).length;
   if ($("showArchivedWrap")) {
@@ -763,7 +778,12 @@ function renderStations() {
   }
   grid.innerHTML = list.map((st) => {
     const numTag = st.number ? `<span class="station-num-tag">#${esc(st.number)}</span>` : "";
-    const media = st.photo_url ? `<img src="${esc(st.photo_url)}" alt="${esc(st.name)}" />` : buildStationArtSvg(st);
+    const stockUrl = getStationPhotoUrl(st);
+    const media = st.photo_url
+      ? `<img src="${esc(st.photo_url)}" alt="${esc(st.name)}" loading="lazy" />`
+      : stockUrl
+        ? `<img src="${stockUrl}" alt="${esc(st.name)}" loading="lazy" />`
+        : buildStationArtSvg(st);
     const prog = (state.progressions || {})[st.id];
     const dotCls = prog?.status === "Improving" ? "Improving" : prog?.status === "Potential Plateau" ? "plateau" : prog?.status === "Recent Decline" ? "decline" : "";
     const progHtml = prog && prog.status !== "Insufficient Data"
