@@ -257,7 +257,12 @@
       prof.daily_cal_target = clampNum(prof.daily_cal_target, 1, 10000, 450);
       prof.strength_met = clampNum(prof.strength_met, 1, 15, 5);
       prof.freezes_available = Math.round(clampNum(prof.freezes_available, 0, 30, 2));
-      return { ...base, ...raw, profile: prof };
+      const merged = { ...base, ...raw, profile: prof };
+      if (!Array.isArray(merged.stations) || (merged.stations.length === 0 && (!Array.isArray(merged.sessions) || merged.sessions.length === 0))) {
+        merged.stations = defaultStations();
+        saveData(merged);
+      }
+      return merged;
     } catch (_) { return defaultData(); }
   }
   function saveData(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
