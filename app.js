@@ -2734,9 +2734,102 @@ function pickNextStation(skipCurrent = false) {
   return pool[(idx + 1) % pool.length];
 }
 
-async function executeAgentAction(action) {
+// Confidence-based voice sanity check (catches noisy-gym mishearings like 60 <-> 16 kg!)
+const TEEN_TY_PAIRS = { 13: 30, 30: 13, 14: 40, 40: 14, 15: 50, 50: 15, 16: 60, 60: 16, 17: 70, 70: 17, 18: 80, 80: 18, 19: 90, 90: 19 };
+
+function getPrevWeightForStation(st) {
+  const sess = state?.active_session;
+  const matchInSess = [...(sess?.entries || [])].reverse().find((e) => e.station_id === st.id && e.mode === "strength");
+  if (matchInSess && matchInSess.weight > 0) return Number(matchInSess.weight);
+  const progWt = state?.progressions?.[st.id]?.latest?.max_weight;
+  if (progWt && progWt > 0) return Number(progWt);
+  const pb = (state?.insights?.station_pbs || []).find((p) => p.station_id === st.id);
+  if (pb?.pb?.max_weight > 0) return Number(pb.pb.max_weight);
+  return null;
+}
+
+function checkVoiceSetSanity(action, st) {
+  if (!st || st.mode === "cardio") return null;
+  const w = Number(action.weight_kg);
+  const r = Number(action.reps);
+  const sets = Number(action.sets || 1);
+  if (!Number.isFinite(w) || w < 0) return { reason: "Weight looks invalid — please verify.", alts: [] };
+  if (w > 350) return { reason: `${w} kg is unusually heavy — did you mean ${Math.round(w / 10)} kg?`, alts: [Math.round(w / 10), w] };
+  if (r > 40) return { reason: `${r} reps sounds really high — did you mean to log that?`, alts: [], kind: "reps" };
+  if (sets > 12) return { reason: `${sets} sets in one log is high — confirm to continue.`, alts: [], kind: "sets" };
+
+  const prev = getPrevWeightForStation(st);
+  if (prev !== null && prev >= 15 && w > 0) {
+    // Direct teen/ty confusion check (e.g., 60 vs 16 kg)
+    const twin = TEEN_TY_PAIRS[Math.round(w)];
+    if (twin !== undefined && Math.abs(twin - prev) < Math.abs(w - prev) && Math.abs(w - prev) >= 15) {
+      return {
+        reason: `Last time on ${st.name} was ${prev} kg. Did you say ${twin} kg or ${w} kg?`,
+        alts: [twin, w],
+      };
+    }
+    // Large sudden jump or drop (>45% AND >= 15 kg difference)
+    const diff = Math.abs(w - prev);
+    if (diff >= 15 && diff / prev > 0.45) {
+      return {
+        reason: `Big jump from ${prev} kg → ${w} kg on ${st.name}. Confirm weight:`,
+        alts: [w, prev],
+      };
+    }
+  }
+  return null;
+}
+
+function showVaConfirmBox(question, chips) {
+  const box = $("vaConfirmBox");
+  if (!box) return;
+  if ($("voiceAgentDock")) $("voiceAgentDock").classList.add("panel-open");
+  box.innerHTML = `<div class="va-confirm-q">⚠️ ${esc(question)}</div><div class="va-confirm-chips">${chips.map((c, i) => `<button type="button" class="${i === 0 ? "btn-primary" : "btn-sm"}" data-vachip="${i}">${esc(c.label)}</button>`).join("")}</div>`;
+  box.style.display = "flex";
+  box.querySelectorAll("[data-vachip]").forEach((b) => {
+    b.onclick = () => {
+      box.style.display = "none";
+      chips[Number(b.dataset.vachip)].onClick();
+    };
+  });
+}
+
+function hideVaConfirmBox() {
+  const box = $("vaConfirmBox");
+  if (box) { box.style.display = "none"; box.innerHTML = ""; }
+}
+
+async function commitVoiceLogSet(action, st, overrideWeight = null) {
+  vaCurrentStationId = st.id;
+  const body = { station_id: st.id };
+  if (action.exercise && action.exercise.toLowerCase() !== st.name.toLowerCase()) {
+    body.exercise_name = action.exercise;
+  }
+  if (st.mode === "cardio") {
+    body.duration_min = action.duration_min || 10;
+    body.calories = action.calories || 0;
+  } else {
+    body.sets = action.sets || 1;
+    body.reps = action.reps;
+    body.weight = overrideWeight !== null ? overrideWeight : action.weight_kg;
+    if (action.rpe) body.rpe = action.rpe;
+  }
+  const res = await api("/api/sessions/entry", body);
+  render(res);
+  const e = res.logged_entry;
+  vaLastUndo = { type: "delete_entry", sessionId: res.active_session.id, entryId: e.id };
+  if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "inline-flex";
+  const spoken = overrideWeight !== null
+    ? `Logged ${e.station_name}, ${e.weight} kg, ${e.reps} reps. Yeah buddy!`
+    : (action.response || (st.mode === "cardio" ? `Logged ${e.duration_min} minutes on ${e.station_name}.` : `Logged ${e.station_name}, ${e.weight} kg, ${e.reps} reps.`));
+  showToast(spoken);
+  await speakAgent(spoken);
+}
+
+async function executeAgentAction(action, skipSanity = false) {
   const intent = action.intent;
   let spoken = action.response || "";
+  hideVaConfirmBox();
 
   if (intent === "start_workout") {
     if (action.workout_type) vaWorkoutType = action.workout_type;
@@ -2761,28 +2854,24 @@ async function executeAgentAction(action) {
       await speakAgent(spoken);
       return;
     }
-    vaCurrentStationId = st.id;
-    const body = { station_id: st.id };
-    if (action.exercise && action.exercise.toLowerCase() !== st.name.toLowerCase()) {
-      body.exercise_name = action.exercise;
+    if (!skipSanity) {
+      const issue = checkVoiceSetSanity(action, st);
+      if (issue) {
+        const chips = [];
+        (issue.alts || []).forEach((wt) => {
+          chips.push({ label: `${wt} kg`, onClick: () => commitVoiceLogSet(action, st, wt) });
+        });
+        if (!chips.length) {
+          chips.push({ label: `Confirm ${action.weight_kg} kg × ${action.reps}`, onClick: () => commitVoiceLogSet(action, st) });
+        }
+        chips.push({ label: "Edit", onClick: () => openVoiceConfirmModal(vaLastTranscriptKey || st.name, { station_id: st.id, station_label: st.name, mode: st.mode, sets: action.sets || 1, reps: action.reps || 10, weight: action.weight_kg, rpe: action.rpe, ambiguous: true, ambiguity_reason: issue.reason }) });
+        chips.push({ label: "Cancel", onClick: () => { setVoiceState("idle", null, "Cancelled — nothing logged."); } });
+        showVaConfirmBox(issue.reason, chips);
+        await speakAgent(issue.reason);
+        return;
+      }
     }
-    if (st.mode === "cardio") {
-      body.duration_min = action.duration_min || 10;
-      body.calories = action.calories || 0;
-    } else {
-      body.sets = action.sets || 1;
-      body.reps = action.reps;
-      body.weight = action.weight_kg;
-      if (action.rpe) body.rpe = action.rpe;
-    }
-    const res = await api("/api/sessions/entry", body);
-    render(res);
-    const e = res.logged_entry;
-    vaLastUndo = { type: "delete_entry", sessionId: res.active_session.id, entryId: e.id };
-    if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "inline-flex";
-    if (!spoken) spoken = st.mode === "cardio" ? `Logged ${e.duration_min} minutes on ${e.station_name}.` : `Logged ${e.station_name}, ${e.weight} kg, ${e.reps} reps.`;
-    showToast(spoken);
-    await speakAgent(spoken);
+    await commitVoiceLogSet(action, st);
     return;
   }
 
