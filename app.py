@@ -1063,6 +1063,11 @@ class DiaryHandler(BaseHTTPRequestHandler):
                 extra_headers={"Content-Disposition": f'attachment; filename="ironlog-workouts-{today_date().isoformat()}.csv"'},
             )
             return
+        if path == "/ronnie.png":
+            target = BASE_DIR / "ronnie.png"
+            if target.is_file():
+                self.send_bytes(target.read_bytes(), "image/png", cache="public, max-age=86400")
+                return
         if path.startswith("/uploads/ai_audio/"):
             filename = path[len("/uploads/ai_audio/"):]
             if not re.fullmatch(r"[a-zA-Z0-9._-]+\.mp3", filename) or not AI_AUDIO_DIR.exists():

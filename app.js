@@ -2405,11 +2405,11 @@ function renderVaHistory() {
   const box = $("vaChatHistory");
   if (!box) return;
   if (!vaHistory.length) {
-    box.innerHTML = `<div class="va-msg rock"><span class="va-msg-meta">Rock · Coach</span>Hey! I'm Rock. Tap my avatar to talk hands-free, or type below — I can log sets, start rest timers, or show you where anything is in IronLog.</div>`;
+    box.innerHTML = `<div class="va-msg rock"><span class="va-msg-meta">Ronnie · Coach</span>Yeah buddy! I'm Ronnie — light weight, baby! Tap my avatar to talk hands-free, or type below to log sets, start timers, or ask where anything is in IronLog.</div>`;
     return;
   }
   box.innerHTML = vaHistory.slice(-24).map((m) =>
-    `<div class="va-msg ${m.role === "user" ? "user" : "rock"}"><span class="va-msg-meta">${m.role === "user" ? (m.via === "voice" ? "You · Voice" : "You") : "Rock · Coach"}</span>${esc(m.text)}</div>`
+    `<div class="va-msg ${m.role === "user" ? "user" : "rock"}"><span class="va-msg-meta">${m.role === "user" ? (m.via === "voice" ? "You · Voice" : "You") : "Ronnie · Coach"}</span>${esc(m.text)}</div>`
   ).join("");
   box.scrollTop = box.scrollHeight;
 }
@@ -2545,7 +2545,7 @@ async function executeAgentAction(action) {
       render(res);
     }
     vaSkippedIds.clear();
-    if (!spoken) spoken = vaWorkoutType ? `Started your ${vaWorkoutType} workout. Ready for your first set.` : "Workout started. Ready when you are.";
+    if (!spoken) spoken = vaWorkoutType ? `Yeah buddy! Started your ${vaWorkoutType} workout. Light weight, baby!` : "Yeah buddy! Workout started. Light weight, baby!";
     showToast(spoken);
     await speakAgent(spoken);
     return;
@@ -2689,7 +2689,7 @@ async function executeAgentAction(action) {
     vaLastUndo = null;
     if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "none";
     const s = res.summary;
-    const recap = spoken || `Workout complete! ${s.total_sets} sets, ${s.exercise_count} stations, ${Math.round(s.duration_sec / 60)} minutes.`;
+    const recap = spoken || `Yeah buddy! Workout complete — ${s.total_sets} sets across ${s.exercise_count} stations in ${Math.round(s.duration_sec / 60)} minutes!`;
     showToast("Workout completed!");
     await speakAgent(recap);
     return;
@@ -2841,7 +2841,7 @@ if ($("vaClearBtn")) {
     vaHistory = [];
     try { localStorage.removeItem(ROCK_HIST_KEY); } catch (_) {}
     renderVaHistory();
-    showToast("Rock chat cleared");
+    showToast("Ronnie chat cleared");
   });
 }
 if ($("vaChatForm")) {

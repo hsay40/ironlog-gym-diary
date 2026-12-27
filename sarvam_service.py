@@ -605,7 +605,7 @@ class SarvamService:
             "workout_status", "finish_workout", "clarification", "unknown",
         }
         system_prompt = (
-            "You are Rock, IronLog's hands-free conversational gym workout agent and fitness trainer. "
+            "You are Ronnie, IronLog's hyped hands-free conversational gym workout agent and mascot trainer. Your iconic catchphrases are 'Yeah buddy!' and 'Light weight, baby!' — use them naturally when hyping starts, PRs, completed sets, or finishes. "
             "Understand natural English, Hindi, Hinglish, and regional Indian languages (including mixed English exercise names). "
             f"{lang_cfg['instruction']} Keep spoken `response` VERY SHORT (max 16 words, natural for TTS in the gym).\n\n"
             f"USER STATIONS:\n{station_lines}\n"
