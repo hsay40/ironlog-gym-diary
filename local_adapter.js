@@ -170,23 +170,29 @@
   const LANGS = {
     "en-IN": { label: "English", tts: "en-IN", voice: "ashwin_en_sports_energetic", instr: "Reply in crisp, practical Indian English." },
     enhi: { label: "Hinglish", tts: "hi-IN", voice: "shubh_enhi_companion", instr: "Reply in natural Hinglish (Roman script) with gym terminology." },
-    "hi-IN": { label: "Hindi", tts: "hi-IN", voice: "ratan_hi_sports", instr: "Reply in natural Hindi (Devanagari) with gym terminology." },
-    "ta-IN": { label: "Tamil", tts: "ta-IN", voice: "gokul_ta_narration", instr: "Reply in natural Tamil." },
-    "te-IN": { label: "Telugu", tts: "te-IN", voice: "tarun_te_narration", instr: "Reply in natural Telugu." },
-    "kn-IN": { label: "Kannada", tts: "kn-IN", voice: "chetan_kn_conversation", instr: "Reply in natural Kannada." },
+    "hi-IN": { label: "Hindi (हिन्दी)", tts: "hi-IN", voice: "ratan_hi_sports", instr: "Reply in natural Hindi (Devanagari) with gym terminology." },
+    "bn-IN": { label: "Bengali (বাংলা)", tts: "bn-IN", voice: "shubh_enhi_companion", instr: "Reply in natural Bengali (বাংলা script) with everyday gym terminology." },
+    "gu-IN": { label: "Gujarati (ગુજરાતી)", tts: "gu-IN", voice: "shubh_enhi_companion", instr: "Reply in natural Gujarati (ગુજરાતી script) with everyday gym terminology." },
+    "kn-IN": { label: "Kannada (ಕನ್ನಡ)", tts: "kn-IN", voice: "chetan_kn_conversation", instr: "Reply in natural Kannada with everyday gym terminology." },
+    "ml-IN": { label: "Malayalam (മലയാളം)", tts: "ml-IN", voice: "shubh_enhi_companion", instr: "Reply in natural Malayalam (മലയാളം script) with everyday gym terminology." },
+    "mr-IN": { label: "Marathi (मराठी)", tts: "mr-IN", voice: "ratan_hi_sports", instr: "Reply in natural Marathi (Devanagari script) with everyday gym terminology." },
+    "od-IN": { label: "Odia (ଓଡ଼ିଆ)", tts: "od-IN", voice: "shubh_enhi_companion", instr: "Reply in natural Odia (ଓଡ଼ିଆ script) with everyday gym terminology." },
+    "pa-IN": { label: "Punjabi (ਪੰਜਾਬੀ)", tts: "pa-IN", voice: "ratan_hi_sports", instr: "Reply in natural Punjabi (Gurmukhi script) with everyday gym terminology." },
+    "ta-IN": { label: "Tamil (தமிழ்)", tts: "ta-IN", voice: "gokul_ta_narration", instr: "Reply in natural Tamil with everyday gym terminology." },
+    "te-IN": { label: "Telugu (తెలుగు)", tts: "te-IN", voice: "tarun_te_narration", instr: "Reply in natural Telugu with everyday gym terminology." },
   };
 
   const VOICES = [
-    { id: "ashwin_en_sports_energetic", label: "Ashwin (EN Â· Sports Energetic)", lang: "en-IN" },
-    { id: "shubh_en_sports", label: "Shubh (EN Â· Sports Coach)", lang: "en-IN" },
-    { id: "simran_en_conversation", label: "Simran (EN Â· Conversational)", lang: "en-IN" },
-    { id: "shubh_enhi_companion", label: "Shubh (Hinglish Â· Companion)", lang: "hi-IN" },
-    { id: "ishita_enhi_companion", label: "Ishita (Hinglish Â· Companion)", lang: "hi-IN" },
-    { id: "ratan_hi_sports", label: "Ratan (HI Â· Sports Coach)", lang: "hi-IN" },
-    { id: "priya_hi_recovery", label: "Priya (HI Â· Calm Recovery)", lang: "hi-IN" },
-    { id: "gokul_ta_narration", label: "Gokul (TA Â· Narration)", lang: "ta-IN" },
-    { id: "tarun_te_narration", label: "Tarun (TE Â· Narration)", lang: "te-IN" },
-    { id: "chetan_kn_conversation", label: "Chetan (KN Â· Conversational)", lang: "kn-IN" },
+    { id: "ashwin_en_sports_energetic", label: "Ashwin (EN · Sports Energetic)", lang: "en-IN" },
+    { id: "shubh_en_sports", label: "Shubh (EN · Sports Coach)", lang: "en-IN" },
+    { id: "simran_en_conversation", label: "Simran (EN · Conversational)", lang: "en-IN" },
+    { id: "shubh_enhi_companion", label: "Shubh (Hinglish · Companion)", lang: "hi-IN" },
+    { id: "ishita_enhi_companion", label: "Ishita (Hinglish · Companion)", lang: "hi-IN" },
+    { id: "ratan_hi_sports", label: "Ratan (HI · Sports Coach)", lang: "hi-IN" },
+    { id: "priya_hi_recovery", label: "Priya (HI · Calm Recovery)", lang: "hi-IN" },
+    { id: "gokul_ta_narration", label: "Gokul (TA · Narration)", lang: "ta-IN" },
+    { id: "tarun_te_narration", label: "Tarun (TE · Narration)", lang: "te-IN" },
+    { id: "chetan_kn_conversation", label: "Chetan (KN · Conversational)", lang: "kn-IN" },
   ];
 
   const uid = () => Math.random().toString(16).slice(2, 12);

@@ -59,10 +59,46 @@ LANGUAGE_CONFIG: dict[str, dict[str, str]] = {
         "instruction": "Reply in natural Telugu using everyday gym terminology.",
     },
     "kn-IN": {
-        "label": "Kannada",
+        "label": "Kannada (ಕನ್ನಡ)",
         "tts_lang": "kn-IN",
         "default_voice": "chetan_kn_conversation",
         "instruction": "Reply in natural Kannada using everyday gym terminology.",
+    },
+    "bn-IN": {
+        "label": "Bengali (বাংলা)",
+        "tts_lang": "bn-IN",
+        "default_voice": "shubh_enhi_companion",
+        "instruction": "Reply in natural Bengali (বাংলা script) using everyday gym terminology.",
+    },
+    "gu-IN": {
+        "label": "Gujarati (ગુજરાતી)",
+        "tts_lang": "gu-IN",
+        "default_voice": "shubh_enhi_companion",
+        "instruction": "Reply in natural Gujarati (ગુજરાતી script) using everyday gym terminology.",
+    },
+    "ml-IN": {
+        "label": "Malayalam (മലയാളം)",
+        "tts_lang": "ml-IN",
+        "default_voice": "shubh_enhi_companion",
+        "instruction": "Reply in natural Malayalam (മലയാളം script) using everyday gym terminology.",
+    },
+    "mr-IN": {
+        "label": "Marathi (मराठी)",
+        "tts_lang": "mr-IN",
+        "default_voice": "ratan_hi_sports",
+        "instruction": "Reply in natural Marathi (Devanagari script) using everyday gym terminology.",
+    },
+    "od-IN": {
+        "label": "Odia (ଓଡ଼ିଆ)",
+        "tts_lang": "od-IN",
+        "default_voice": "shubh_enhi_companion",
+        "instruction": "Reply in natural Odia (ଓଡ଼ିଆ script) using everyday gym terminology.",
+    },
+    "pa-IN": {
+        "label": "Punjabi (ਪੰਜਾਬੀ)",
+        "tts_lang": "pa-IN",
+        "default_voice": "ratan_hi_sports",
+        "instruction": "Reply in natural Punjabi (Gurmukhi script) using everyday gym terminology.",
     },
 }
 
