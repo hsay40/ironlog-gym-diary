@@ -732,20 +732,22 @@
       const completed = d.sessions.filter((s) => !s.is_active).sort((a, b) => b.date.localeCompare(a.date));
       const lastW = completed[0];
       const stationNames = d.stations.filter((s) => !s.archived).map((s) => s.name).join(", ") || "none yet";
+      const recentSummary = completed.slice(0, 5).map((s) => `${s.date}: ${[...new Set((s.entries || []).map((e) => e.station_name))].slice(0, 3).join(", ")} (${(s.entries || []).reduce((a, e) => a + (e.sets || 1), 0)} sets)`).join(" | ") || "none yet";
       const coachSys =
         `You are Ronnie, the built-in gym trainer mascot inside IronLog (a personal local-first gym training diary). ` +
         `Your iconic catchphrases are "Yeah buddy!" and "Light weight, baby!" — weave them in naturally to motivate the lifter without overdoing it. ` +
         `Never ask "which diary app?" — you live inside IronLog. Respond briefly (2-4 short sentences) in ${cfg.label}. ` +
+        `Use the user's real workout memory below to answer "What should I train today?", PR, and recovery questions accurately. ` +
         `GYM & HEALTH KNOWLEDGE: Fluently explain and understand reps/sets (incl. Hinglish/typos like 'wrap'='reps', 'maara'='did'), supersets, drop sets, failure, PR/PB, 1RM (Epley), RPE/RIR, progressive overload, deload, tempo (eccentric/concentric/pause), ROM, compound vs isolation, PPL (push/pull/legs), Upper/Lower, Zone 2/HIIT/LISS cardio, BMI, BMR/TDEE, calorie deficit/surplus/maintenance, macros/protein, hydration, DOMS, sleep, recovery, rest days, and muscle aliases (pecs, delts, lats, quads, hams, glutes, core). If user reports sharp pain/injury, advise stopping and seeing a doctor (never diagnose). ` +
         `FULL APP MAP (help users navigate accurately): ` +
         `Home tab = Streak counter, Start Workout, Gym Snaps (+ Snap & × Delete), Daily Active Burn calorie ring & steps, Last Workout, Onboarding. ` +
-        `Workout tab = Live timer, manual station logging (with inline Inc kg & ± weight step buttons), Rest countdown timer, + Log Missed. ` +
-        `Stations tab = Add/edit/archive machines (10 starter machines pre-loaded), muscle tags, Auto-Detect photo. ` +
+        `Workout tab = Live timer, manual station logging (with Exercise picker, inline Inc kg & ± weight step buttons), Rest countdown timer, + Log Missed. ` +
+        `Stations tab = Add/edit/archive machines (10 starter machines with offline illustrations pre-loaded), muscle tags, Auto-Detect photo. ` +
         `Insights tab = Overview (workload chart, heatmap), PRs (all-time records), Muscles (interactive body heatmap), Station (per-machine charts), 1RM (Epley calculator). ` +
         `Top header icons = Book (Machine Library with animated visual guides, possible exercises with primary/secondary muscles, 12-language switch, audio coaching, + Add as Station), Sparkle (Ronnie AI Coach), Gear (Profile, BMI height/weight, daily calorie target, Language, Sarvam API key/voice, Export/Import JSON & CSV). ` +
         `Floating Ronnie avatar button = tap to talk hands-free (12 Indian languages) or open chat icon to type/view history. ` +
         `User stations: ${stationNames}. Active workout: ${activeSess ? `Yes (${(activeSess.entries || []).length} entries logged)` : "No"}. ` +
-        `Last workout: ${lastW ? `${lastW.date}, ${(lastW.entries || []).length} entries` : "none yet"}.`;
+        `Last 5 workouts: ${recentSummary}.`;
       const history = (d.chat || []).slice(-8).map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") }));
       const messages = [{ role: "system", content: coachSys }, ...history, { role: "user", content: String(body.message || "").trim() }];
       const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages, max_tokens: 260, temperature: 0.4 } });

@@ -2550,16 +2550,46 @@ function buildAgentContext() {
   const touched = [...new Set(entries.map((e) => e.station_id))];
   const remaining = activeStations.filter((s) => !touched.includes(s.id) && !vaSkippedIds.has(s.id)).map((s) => s.name);
   const remRest = restCountdownEndMs && restCountdownEndMs > Date.now() ? Math.ceil((restCountdownEndMs - Date.now()) / 1000) : 0;
+
+  // Cross-session memory for Ronnie (last 5 workouts, PRs, plateaus, streak & rest status)
+  const recent = (state?.recent_sessions || []).slice(0, 5).map((r) => ({
+    date: r.date,
+    sets: r.total_sets,
+    stations: [...new Set((r.entries || []).map((e) => e.station_name))].slice(0, 4),
+  }));
+  const prs = (state?.insights?.station_pbs || []).slice(0, 6).map((p) => ({
+    station: p.name,
+    best_1rm: p.pb?.max_e1rm || null,
+    best_wt: p.pb?.max_weight || null,
+    status: p.progression_status || "—",
+  }));
+  const plateaus = Object.values(state?.progressions || {})
+    .filter((p) => p && (p.status === "Potential Plateau" || p.status === "Recent Decline"))
+    .slice(0, 4)
+    .map((p) => ({ station: p.station_name || p.station_id, status: p.status, next: p.suggested_target }));
+  const recentMuscleCounts = {};
+  (state?.recent_sessions || []).slice(0, 5).forEach((r) => {
+    (r.entries || []).forEach((e) => {
+      const st = state.stations.find((x) => x.id === e.station_id);
+      (st?.primary_muscles || []).forEach((m) => { recentMuscleCounts[m] = (recentMuscleCounts[m] || 0) + (e.sets || 1); });
+    });
+  });
+  const wkStreak = state?.streaks?.weekly;
   return {
     active_workout: Boolean(sess),
     workout_type: vaWorkoutType,
     current_exercise_id: vaCurrentStationId || last?.station_id || null,
     current_exercise_name: state?.stations?.find((s) => s.id === (vaCurrentStationId || last?.station_id))?.name || null,
-    last_entry: last ? { station_id: last.station_id, station_name: last.station_name, weight: last.weight, reps: last.reps, sets: last.sets, mode: last.mode } : null,
+    last_entry: last ? { station_id: last.station_id, station_name: last.station_name, exercise_name: last.exercise_name || last.station_name, weight: last.weight, reps: last.reps, sets: last.sets, mode: last.mode } : null,
     total_sets: sess?.total_sets || 0,
     completed_exercises: touched.map((id) => state?.stations?.find((s) => s.id === id)?.name).filter(Boolean),
     remaining_exercises: remaining.slice(0, 8),
     rest_timer_remaining_sec: remRest,
+    streak_weeks: wkStreak ? `${wkStreak.streak} (${wkStreak.status})` : "0",
+    recent_sessions: recent,
+    recent_muscle_sets: recentMuscleCounts,
+    personal_records: prs,
+    plateau_alerts: plateaus,
   };
 }
 
@@ -2764,6 +2794,9 @@ async function executeAgentAction(action) {
       await speakAgent("Log at least one set before finishing, or tap Discard.");
       return;
     }
+    // Snapshot previous PBs to call out any brand-new PRs in this session!
+    const prevBest1rm = {};
+    (state.insights?.station_pbs || []).forEach((p) => { if (p.pb?.max_e1rm) prevBest1rm[p.station_id] = p.pb.max_e1rm; });
     const res = await api("/api/sessions/end", {});
     render(res);
     showSummaryModal(res.summary);
@@ -2774,8 +2807,15 @@ async function executeAgentAction(action) {
     vaLastUndo = null;
     if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "none";
     const s = res.summary;
-    const recap = spoken || `Yeah buddy! Workout complete — ${s.total_sets} sets across ${s.exercise_count} stations in ${Math.round(s.duration_sec / 60)} minutes!`;
-    showToast("Workout completed!");
+    const newPrs = [];
+    (s.entries || []).forEach((e) => {
+      if (e.mode === "strength" && e.e1rm && (!prevBest1rm[e.station_id] || e.e1rm > prevBest1rm[e.station_id])) {
+        if (!newPrs.some((p) => p.sid === e.station_id)) newPrs.push({ sid: e.station_id, name: e.exercise_name || e.station_name, val: e.e1rm });
+      }
+    });
+    const prCallout = newPrs.length ? ` Light weight, baby! New PR on ${newPrs[0].name}: ${fmtNum(newPrs[0].val)} kg 1RM!` : "";
+    const recap = `Yeah buddy! Workout complete — ${s.total_sets} sets across ${s.exercise_count} stations in ${Math.max(1, Math.round(s.duration_sec / 60))} minutes.${prCallout}`;
+    showToast(newPrs.length ? `New PR on ${newPrs[0].name}!` : "Workout completed!");
     await speakAgent(recap);
     return;
   }
