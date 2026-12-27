@@ -281,10 +281,13 @@ SARVAM = SarvamService(
 
 def enrich_entry(entry: dict[str, Any], station: dict[str, Any] | None = None) -> dict[str, Any]:
     mode = entry.get("mode") or (station.get("mode") if station else "strength")
+    st_name = entry.get("station_name") or (station["name"] if station else "Station")
+    ex_name = str(entry.get("exercise_name") or st_name).strip()[:80] or st_name
     out: dict[str, Any] = {
         "id": entry.get("id") or uuid.uuid4().hex[:10],
         "station_id": entry.get("station_id") or (station["id"] if station else ""),
-        "station_name": entry.get("station_name") or (station["name"] if station else "Station"),
+        "station_name": st_name,
+        "exercise_name": ex_name,
         "station_number": entry.get("station_number") if entry.get("station_number") is not None else (station.get("number", "") if station else ""),
         "mode": mode,
         "logged_at": entry.get("logged_at") or now_iso(),

@@ -689,6 +689,65 @@ function openStationModal(station = null) {
   setTimeout(() => $("stName").focus(), 60);
 }
 
+function buildStationArtSvg(st) {
+  const name = `${st.name || ""}`.toLowerCase();
+  let art = "";
+  let tag = st.mode === "cardio" ? "CARDIO" : "STRENGTH";
+  if (/incline/.test(name)) {
+    tag = "UPPER CHEST";
+    art = `<path d="M56,112 L108,82 L116,96 L64,126 Z" fill="#293544"/><line x1="128" y1="42" x2="128" y2="118" stroke="#3c4d61" stroke-width="5"/><rect x="82" y="42" width="92" height="7" rx="3.5" fill="#f06449"/><rect x="74" y="28" width="12" height="35" rx="4" fill="#f5f2eb"/><rect x="170" y="28" width="12" height="35" rx="4" fill="#f5f2eb"/>`;
+  } else if (/bench|chest|press/.test(name) && !/shoulder|leg/.test(name)) {
+    tag = "CHEST PRESS";
+    art = `<rect x="52" y="92" width="136" height="12" rx="6" fill="#293544"/><rect x="70" y="104" width="10" height="22" rx="3" fill="#3c4d61"/><rect x="160" y="104" width="10" height="22" rx="3" fill="#3c4d61"/><line x1="58" y1="54" x2="182" y2="54" stroke="#f06449" stroke-width="7" stroke-linecap="round"/><rect x="46" y="34" width="16" height="40" rx="5" fill="#f5f2eb"/><rect x="178" y="34" width="16" height="40" rx="5" fill="#f5f2eb"/><rect x="65" y="40" width="9" height="28" rx="3" fill="#f4c95d"/><rect x="166" y="40" width="9" height="28" rx="3" fill="#f4c95d"/>`;
+  } else if (/lat|pulldown/.test(name)) {
+    tag = "BACK · LATS";
+    art = `<rect x="112" y="18" width="16" height="108" rx="4" fill="#293544"/><rect x="72" y="18" width="96" height="10" rx="5" fill="#3c4d61"/><line x1="120" y1="28" x2="120" y2="56" stroke="#6db4e8" stroke-width="2.5" stroke-dasharray="4 3"/><path d="M72,58 Q120,48 168,58" stroke="#f06449" stroke-width="7" stroke-linecap="round" fill="none"/><rect x="86" y="92" width="68" height="10" rx="5" fill="#f5f2eb" opacity="0.85"/><rect x="82" y="114" width="76" height="12" rx="5" fill="#3c4d61"/>`;
+  } else if (/row|cable/.test(name)) {
+    tag = "MID BACK";
+    art = `<rect x="52" y="106" width="136" height="12" rx="6" fill="#293544"/><rect x="150" y="36" width="32" height="72" rx="6" fill="#3c4d61"/><rect x="156" y="46" width="20" height="8" rx="2" fill="#f4c95d"/><rect x="156" y="59" width="20" height="8" rx="2" fill="#f4c95d"/><line x1="94" y1="74" x2="152" y2="74" stroke="#6db4e8" stroke-width="2.5" stroke-dasharray="4 3"/><path d="M86,62 L98,74 L86,86" fill="none" stroke="#f06449" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><rect x="64" y="88" width="42" height="10" rx="5" fill="#f5f2eb" opacity="0.8"/>`;
+  } else if (/shoulder|overhead|ohp/.test(name)) {
+    tag = "SHOULDERS";
+    art = `<rect x="92" y="58" width="14" height="60" rx="5" fill="#293544"/><rect x="94" y="98" width="52" height="12" rx="5" fill="#3c4d61"/><path d="M74,66 L74,40 M166,66 L166,40" stroke="#f06449" stroke-width="7" stroke-linecap="round"/><rect x="64" y="30" width="20" height="12" rx="4" fill="#f5f2eb"/><rect x="156" y="30" width="20" height="12" rx="4" fill="#f5f2eb"/><path d="M120,76 L120,46 M114,53 L120,45 L126,53" stroke="#f4c95d" stroke-width="2.5" fill="none" stroke-linecap="round"/>`;
+  } else if (/leg press/.test(name)) {
+    tag = "QUADS · GLUTES";
+    art = `<path d="M46,118 L128,62 L138,76 L56,132 Z" fill="#293544"/><rect x="44" y="102" width="42" height="12" rx="5" fill="#3c4d61"/><path d="M132,36 L176,78 L164,90 L120,48 Z" fill="#f06449"/><circle cx="164" cy="54" r="14" fill="#f5f2eb"/><circle cx="164" cy="54" r="6" fill="#123c36"/>`;
+  } else if (/squat|rack/.test(name)) {
+    tag = "LEGS · POWER";
+    art = `<rect x="68" y="20" width="10" height="106" rx="3" fill="#3c4d61"/><rect x="162" y="20" width="10" height="106" rx="3" fill="#3c4d61"/><rect x="68" y="20" width="104" height="8" rx="4" fill="#293544"/><line x1="42" y1="62" x2="198" y2="62" stroke="#f06449" stroke-width="7" stroke-linecap="round"/><rect x="36" y="42" width="14" height="40" rx="4" fill="#f5f2eb"/><rect x="190" y="42" width="14" height="40" rx="4" fill="#f5f2eb"/>`;
+  } else if (/curl|bicep/.test(name)) {
+    tag = "ARMS · BICEPS";
+    art = `<rect x="52" y="64" width="136" height="10" rx="5" fill="#f06449" transform="rotate(-10 120 69)"/><rect x="46" y="46" width="18" height="46" rx="5" fill="#f5f2eb" transform="rotate(-10 55 69)"/><rect x="176" y="46" width="18" height="46" rx="5" fill="#f5f2eb" transform="rotate(-10 185 69)"/><rect x="68" y="54" width="10" height="30" rx="3" fill="#f4c95d" transform="rotate(-10 73 69)"/><rect x="162" y="54" width="10" height="30" rx="3" fill="#f4c95d" transform="rotate(-10 167 69)"/>`;
+  } else if (/tricep|pushdown/.test(name)) {
+    tag = "ARMS · TRICEPS";
+    art = `<rect x="112" y="16" width="16" height="108" rx="4" fill="#293544"/><line x1="120" y1="24" x2="120" y2="62" stroke="#6db4e8" stroke-width="3" stroke-dasharray="4 3"/><path d="M120,62 L92,88 M120,62 L148,88" stroke="#f06449" stroke-width="8" stroke-linecap="round"/><circle cx="92" cy="88" r="6" fill="#f5f2eb"/><circle cx="148" cy="88" r="6" fill="#f5f2eb"/><path d="M120,76 L120,108 M113,100 L120,109 L127,100" stroke="#f4c95d" stroke-width="2.5" fill="none" stroke-linecap="round"/>`;
+  } else if (/treadmill|bike|cycle|run|cardio|elliptical/.test(name)) {
+    tag = "CARDIO";
+    art = `<path d="M40,108 L170,84 L178,100 L44,124 Z" fill="#293544" stroke="#6db4e8" stroke-width="2"/><path d="M158,86 L170,34 L138,28" stroke="#3c4d61" stroke-width="7" stroke-linecap="round" fill="none"/><rect x="128" y="20" width="28" height="14" rx="4" fill="#f06449"/><circle cx="70" cy="112" r="6" fill="#f4c95d"/><circle cx="152" cy="96" r="6" fill="#f4c95d"/>`;
+  } else {
+    art = `<line x1="60" y1="68" x2="180" y2="68" stroke="#f06449" stroke-width="7" stroke-linecap="round"/><rect x="48" y="48" width="18" height="40" rx="5" fill="#f5f2eb"/><rect x="174" y="48" width="18" height="40" rx="5" fill="#f5f2eb"/>`;
+  }
+  return `<svg viewBox="0 0 240 144" style="width:100%;height:100%;display:block;background:radial-gradient(circle at 75% 20%, rgba(240,100,73,0.16), transparent 60%), linear-gradient(145deg,#17332e,#0f171b)">${art}<text x="226" y="132" text-anchor="end" fill="rgba(245,242,235,0.58)" font-size="9" font-family="Space Mono, monospace" font-weight="700" letter-spacing="1">${tag}</text></svg>`;
+}
+
+function getStationExercises(st) {
+  const libItem = (state.machine_library || []).find((x) => x.station_id === st.id || (x.name || "").toLowerCase() === (st.name || "").toLowerCase());
+  const libTut = libItem ? ((libItem.tutorials || {})["en-IN"] || Object.values(libItem.tutorials || {})[0]) : null;
+  if (libTut && Array.isArray(libTut.possible_exercises) && libTut.possible_exercises.length) {
+    return [...new Set([st.name, ...libTut.possible_exercises.map((e) => e.name).filter(Boolean)])];
+  }
+  const n = (st.name || "").toLowerCase();
+  if (/lat|pulldown/.test(n)) return ["Lat Pulldown", "Wide-Grip Pulldown", "Close-Grip Pulldown", "Underhand Pulldown", "Straight-Arm Pulldown"];
+  if (/row|cable/.test(n)) return ["Seated Cable Row", "Wide-Grip High Row", "Single-Arm Row", "Face Pull"];
+  if (/leg press/.test(n)) return ["Leg Press", "High-Foot Glute Press", "Narrow-Stance Quad Press", "Leg Press Calf Raise"];
+  if (/incline/.test(n)) return ["Incline Chest Press", "Incline Dumbbell Press", "Single-Arm Incline Press"];
+  if (/bench|chest/.test(n)) return ["Bench Press", "Close-Grip Bench Press", "Pause Bench Press", "Chest Fly"];
+  if (/shoulder|ohp/.test(n)) return ["Shoulder Press", "Neutral-Grip Press", "Arnold Press", "Lateral Raise"];
+  if (/squat/.test(n)) return ["Squat", "Front Squat", "Box Squat", "Calf Raise"];
+  if (/curl|bicep/.test(n)) return ["Bicep Curl", "Hammer Curl", "Preacher Curl", "Concentration Curl"];
+  if (/tricep|pushdown/.test(n)) return ["Tricep Pushdown", "Rope Pushdown", "Overhead Extension", "Reverse-Grip Pushdown"];
+  return [st.name];
+}
+
 function renderStations() {
   const archivedCount = state.stations.filter((st) => st.archived).length;
   if ($("showArchivedWrap")) {
@@ -703,9 +762,8 @@ function renderStations() {
     return;
   }
   grid.innerHTML = list.map((st) => {
-    const icon = st.mode === "cardio" ? "🏃" : "🏋️";
     const numTag = st.number ? `<span class="station-num-tag">#${esc(st.number)}</span>` : "";
-    const media = st.photo_url ? `<img src="${esc(st.photo_url)}" alt="${esc(st.name)}" />` : icon;
+    const media = st.photo_url ? `<img src="${esc(st.photo_url)}" alt="${esc(st.name)}" />` : buildStationArtSvg(st);
     const prog = (state.progressions || {})[st.id];
     const dotCls = prog?.status === "Improving" ? "Improving" : prog?.status === "Potential Plateau" ? "plateau" : prog?.status === "Recent Decline" ? "decline" : "";
     const progHtml = prog && prog.status !== "Insufficient Data"
@@ -910,9 +968,16 @@ function renderWorkout() {
       }
       const defaultWt = prog?.latest?.max_weight || 20;
       const inc = Number(st.weight_increment) || 2.5;
+      const exOpts = getStationExercises(st);
+      const exSelectHtml = exOpts.map((ex) => `<option value="${esc(ex)}">${esc(ex)}</option>`).join("") + `<option value="__custom__">+ Custom exercise…</option>`;
       return `
         <div class="logger-card" data-logst="${esc(st.id)}">
           <div class="logger-top"><div style="font-weight:700">${label}</div><span class="badge lime">Strength</span></div>
+          <div style="margin-bottom:8px">
+            <label class="field-label" style="margin-bottom:3px">Exercise on this machine</label>
+            <select class="in-ex" style="min-height:36px;padding:4px 9px;font-size:12.5px">${exSelectHtml}</select>
+            <input class="in-ex-custom" placeholder="Type custom exercise name…" style="display:none;margin-top:5px;min-height:36px;padding:4px 9px;font-size:12.5px" />
+          </div>
           <div class="logger-grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
             <div><label class="field-label">Sets</label><input class="in-sets" type="number" min="1" value="3" /></div>
             <div><label class="field-label">Reps</label><input class="in-reps" type="number" min="1" value="10" /></div>
@@ -970,6 +1035,16 @@ function renderWorkout() {
       };
     });
 
+    loggers.querySelectorAll(".in-ex").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const cust = sel.closest(".logger-card")?.querySelector(".in-ex-custom");
+        if (cust) {
+          cust.style.display = sel.value === "__custom__" ? "block" : "none";
+          if (sel.value === "__custom__") cust.focus();
+        }
+      });
+    });
+
     loggers.querySelectorAll("[data-logbtn]").forEach((btn) => {
       btn.onclick = async () => {
         const sid = btn.dataset.logbtn;
@@ -981,6 +1056,10 @@ function renderWorkout() {
           body.additional_weight = Number(card.querySelector(".in-add").value) || 0;
           body.calories = Number(card.querySelector(".in-cal").value) || 0;
         } else {
+          const exSel = card.querySelector(".in-ex");
+          const exCust = card.querySelector(".in-ex-custom");
+          const exName = exSel?.value === "__custom__" ? (exCust?.value.trim() || st.name) : (exSel?.value || st.name);
+          body.exercise_name = exName;
           body.sets = Number(card.querySelector(".in-sets").value) || 1;
           body.reps = Number(card.querySelector(".in-reps").value) || 1;
           body.weight = Number(card.querySelector(".in-wt").value) || 0;
@@ -1004,7 +1083,10 @@ function renderWorkout() {
     list.innerHTML = `<div class="empty">No exercises logged yet in this session.</div>`;
   } else {
     list.innerHTML = [...sess.entries].reverse().map((e) => {
-      const label = e.station_number ? `#${esc(e.station_number)} ${esc(e.station_name)}` : esc(e.station_name);
+      const stLabel = e.station_number ? `#${esc(e.station_number)} ${esc(e.station_name)}` : esc(e.station_name);
+      const label = e.exercise_name && e.exercise_name.toLowerCase() !== (e.station_name || "").toLowerCase()
+        ? `${esc(e.exercise_name)} <span class="muted small">· ${stLabel}</span>`
+        : stLabel;
       const rpeTxt = e.rpe ? ` · RPE ${e.rpe}` : "";
       const detail = e.mode === "cardio"
         ? `${e.duration_min} min · ${e.calories} cal · ${fmtNum(e.points)} pts`
@@ -2563,6 +2645,9 @@ async function executeAgentAction(action) {
     }
     vaCurrentStationId = st.id;
     const body = { station_id: st.id };
+    if (action.exercise && action.exercise.toLowerCase() !== st.name.toLowerCase()) {
+      body.exercise_name = action.exercise;
+    }
     if (st.mode === "cardio") {
       body.duration_min = action.duration_min || 10;
       body.calories = action.calories || 0;

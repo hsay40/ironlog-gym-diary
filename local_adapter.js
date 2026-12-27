@@ -281,7 +281,9 @@
 
   function enrichEntry(e, st) {
     const mode = e.mode || st?.mode || "strength";
-    const base = { id: e.id || uid(), station_id: e.station_id || st?.id || "", station_name: e.station_name || st?.name || "Station", station_number: e.station_number ?? st?.number ?? "", mode, logged_at: e.logged_at || nowIso(), note: String(e.note || "").slice(0, 160) };
+    const stName = e.station_name || st?.name || "Station";
+    const exName = String(e.exercise_name || stName).trim().slice(0, 80) || stName;
+    const base = { id: e.id || uid(), station_id: e.station_id || st?.id || "", station_name: stName, exercise_name: exName, station_number: e.station_number ?? st?.number ?? "", mode, logged_at: e.logged_at || nowIso(), note: String(e.note || "").slice(0, 160) };
     if (mode === "cardio") {
       const dur = Math.max(0, Number(e.duration_min) || 0), add = Math.max(0, Number(e.additional_weight) || 0), cal = Math.max(0, Number(e.calories) || 0);
       return { ...base, duration_min: dur, additional_weight: add, calories: cal, points: calcCardioPts(dur, add, cal) };
