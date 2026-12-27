@@ -2090,7 +2090,17 @@ function renderDataView() {
   const snaps = state.snaps || [];
   $("snapGallery").innerHTML = !snaps.length
     ? `<div class="small muted" style="padding:8px 2px">No gym snaps yet — tap + Snap to capture today's check-in.</div>`
-    : snaps.map((sn) => `<div class="snap-tile" data-snap="${esc(sn.id)}"><img src="${esc(sn.url)}" alt="${esc(sn.caption || "Snap")}" loading="lazy"/><button class="snap-mini-btn" data-snshare="${esc(sn.id)}">↗</button><div class="snap-cap"><div class="mono" style="font-size:9.5px;color:#ffd166">${esc(sn.date)}</div>${esc(sn.caption || "")}</div></div>`).join("");
+    : snaps.map((sn) => `<div class="snap-tile" data-snap="${esc(sn.id)}"><img src="${esc(sn.url)}" alt="${esc(sn.caption || "Snap")}" loading="lazy"/><button type="button" class="snap-mini-btn" style="left:6px;right:auto;color:#ff8e99" data-sndel="${esc(sn.id)}" title="Delete snap">×</button><button type="button" class="snap-mini-btn" data-snshare="${esc(sn.id)}" title="Share snap">↗</button><div class="snap-cap"><div class="mono" style="font-size:9.5px;color:#ffd166">${esc(sn.date)}</div>${esc(sn.caption || "")}</div></div>`).join("");
+  $("snapGallery").querySelectorAll("[data-sndel]").forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm("Delete this gym snap?")) return;
+      try {
+        render(await api("/api/snaps/delete", { id: btn.dataset.sndel }));
+        showToast("Snap deleted");
+      } catch (err) { showToast(err.message, true); }
+    };
+  });
   $("snapGallery").querySelectorAll("[data-snshare]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); openShareModal(null, snaps.find((x) => x.id === btn.dataset.snshare)); }; });
   $("snapGallery").querySelectorAll(".snap-tile").forEach((t) => { t.onclick = () => openShareModal(null, snaps.find((x) => x.id === t.dataset.snap)); });
 
@@ -2099,7 +2109,7 @@ function renderDataView() {
     const chat = state.chat || [];
     $("aiMessages").innerHTML = chat.length
       ? chat.map((m, i) => m.role === "user"
-          ? `<div style="align-self:flex-end;background:var(--lime);color:var(--lime-ink);padding:8px 12px;border-radius:11px;font-size:13px;max-width:85%">${esc(m.content)}</div>`
+          ? `<div style="align-self:flex-end;background:var(--coral);color:#fff;padding:8px 12px;border-radius:11px;font-size:13px;max-width:85%">${esc(m.content)}</div>`
           : `<div style="align-self:flex-start;background:var(--surface-2);padding:8px 12px;border-radius:11px;font-size:13px;max-width:88%;white-space:pre-wrap">${esc(m.content)}<div style="margin-top:5px"><button class="btn-ghost btn-sm" style="min-height:24px;padding:2px 6px;font-size:11px" data-tts="${i}">Listen</button></div></div>`
         ).join("")
       : `<div class="small muted">Ask about your streak, PRs, or logged history.</div>`;
