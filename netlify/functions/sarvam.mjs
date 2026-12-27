@@ -31,18 +31,45 @@ export default async function handler(req) {
       const audio = form.get("audio") || form.get("file");
       if (!audio) return jsonResp(400, { error: "No audio file provided." });
 
+      const rawName = String(audio.name || "recording.webm");
+      const rawType = String(audio.type || "audio/webm").toLowerCase();
+      let codec = "webm";
+      let ext = "webm";
+      if (rawName.toLowerCase().includes("mp4") || rawType.includes("mp4") || rawType.includes("m4a") || rawType.includes("aac")) {
+        codec = "mp4"; ext = "mp4";
+      } else if (rawName.toLowerCase().includes("wav") || rawType.includes("wav")) {
+        codec = "wav"; ext = "wav";
+      } else if (rawName.toLowerCase().includes("ogg") || rawType.includes("ogg")) {
+        codec = "ogg"; ext = "ogg";
+      } else if (rawName.toLowerCase().includes("mp3") || rawType.includes("mpeg")) {
+        codec = "mp3"; ext = "mp3";
+      }
+      const cleanMime = rawType.split(";")[0].trim() || `audio/${ext}`;
+      const cleanFile = new Blob([await audio.arrayBuffer()], { type: cleanMime });
+
       const outForm = new FormData();
-      outForm.append("file", audio, audio.name || "recording.webm");
+      outForm.append("file", cleanFile, `recording.${ext}`);
       outForm.append("model", "saaras:v4");
       outForm.append("mode", "codemix");
+      outForm.append("input_audio_codec", codec);
 
       const upstream = await fetch(`${BASE_URL}/speech-to-text`, {
         method: "POST",
         headers: { "api-subscription-key": apiKey },
         body: outForm,
       });
-      const data = await upstream.json();
-      if (!upstream.ok) return jsonResp(upstream.status, { error: data.message || data.detail || "STT failed" });
+      const rawText = await upstream.text();
+      let data = {};
+      try { data = JSON.parse(rawText); } catch (_) { data = { raw: rawText }; }
+      if (!upstream.ok) {
+        const msg =
+          (typeof data.error === "string" ? data.error : data.error?.message) ||
+          data.message ||
+          data.detail ||
+          rawText.slice(0, 200) ||
+          `STT failed (${upstream.status})`;
+        return jsonResp(upstream.status, { error: msg });
+      }
       return jsonResp(200, { transcript: (data.transcript || "").trim(), language_code: data.language_code || null });
     }
 

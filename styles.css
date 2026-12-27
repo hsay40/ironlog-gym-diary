@@ -1203,73 +1203,176 @@ table.data-table td { padding: 10px; border-bottom: 1px solid var(--border-soft)
 .mono { font-family: var(--mono); }
 .small { font-size: 12px; }
 
-/* ==================== CONVERSATIONAL VOICE WORKOUT AGENT ==================== */
+/* ==================== FLOATING TRAINER "ROCK" (VOICE + CHAT) ==================== */
 .voice-agent-dock {
+  position: fixed;
+  right: 22px;
+  bottom: 24px;
+  z-index: 85;
   display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
-  margin-bottom: 16px;
-  border-radius: 22px;
-  background: linear-gradient(145deg, #171e28 0%, #11161d 100%);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
-  transition: border-color 0.22s var(--ease), box-shadow 0.22s var(--ease);
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
 }
-.voice-agent-dock[data-vstate="listening"] { border-color: rgba(240, 100, 73, 0.55); box-shadow: 0 0 0 3px rgba(240, 100, 73, 0.12), var(--shadow-card); }
-.voice-agent-dock[data-vstate="processing"] { border-color: rgba(244, 201, 93, 0.5); }
-.voice-agent-dock[data-vstate="speaking"] { border-color: rgba(111, 211, 181, 0.55); box-shadow: 0 0 0 3px rgba(111, 211, 181, 0.1), var(--shadow-card); }
-.voice-agent-dock[data-vstate="error"] { border-color: rgba(255, 98, 115, 0.55); }
+.voice-agent-dock > * { pointer-events: auto; }
 
+.va-fab-stack { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.va-chat-toggle {
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
+  border-radius: 50%;
+  background: rgba(22, 27, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff; font-size: 15px;
+  box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.85);
+}
+.va-chat-toggle:hover { background: var(--surface-3); transform: translateY(-2px); }
+
+/* Frosted expandable live voice + chat panel */
+.va-panel {
+  width: min(350px, calc(100vw - 104px));
+  padding: 13px 14px;
+  border-radius: 22px;
+  background: rgba(16, 21, 28, 0.94);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 54px -18px rgba(0, 0, 0, 0.92);
+  opacity: 0;
+  transform: translateY(10px) scale(0.96);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 0.22s var(--ease), transform 0.22s var(--ease), border-color 0.22s;
+}
+.voice-agent-dock.panel-open .va-panel,
+.voice-agent-dock:not([data-vstate="idle"]) .va-panel,
+.voice-agent-dock:has(#vaUndoBtn[style*="inline-flex"]) .va-panel {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.voice-agent-dock[data-vstate="listening"] .va-panel { border-color: rgba(240, 100, 73, 0.55); box-shadow: 0 0 0 3px rgba(240, 100, 73, 0.14), 0 24px 54px -18px rgba(0, 0, 0, 0.92); }
+.voice-agent-dock[data-vstate="processing"] .va-panel { border-color: rgba(244, 201, 93, 0.5); }
+.voice-agent-dock[data-vstate="speaking"] .va-panel { border-color: rgba(111, 211, 181, 0.55); box-shadow: 0 0 0 3px rgba(111, 211, 181, 0.12), 0 24px 54px -18px rgba(0, 0, 0, 0.92); }
+.voice-agent-dock[data-vstate="error"] .va-panel { border-color: rgba(255, 98, 115, 0.55); }
+
+.va-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.va-trainer-name { font-family: var(--display); font-size: 16px; font-weight: 800; color: #fff; letter-spacing: -0.01em; }
+
+.va-chat-history {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 2px;
+}
+.va-msg {
+  padding: 8px 11px;
+  border-radius: 13px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  max-width: 90%;
+  overflow-wrap: anywhere;
+}
+.va-msg.user { align-self: flex-end; background: var(--coral-soft); border: 1px solid rgba(240, 100, 73, 0.28); color: #ffe7e1; }
+.va-msg.rock { align-self: flex-start; background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.07); color: var(--text); }
+.va-msg-meta { display: block; font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+
+.va-input-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.va-input-row input { flex: 1; min-height: 38px; padding: 6px 11px; font-size: 12.5px; border-radius: 999px; background: rgba(6, 8, 11, 0.72); }
+.va-send-btn { width: 38px; height: 38px; min-width: 38px; min-height: 38px; padding: 0; border-radius: 50%; font-size: 16px; }
+
+/* Human Trainer "Rock" Avatar FAB */
 .va-mic-btn {
-  width: 58px;
-  height: 58px;
-  min-width: 58px;
-  min-height: 58px;
+  position: relative;
+  width: 68px;
+  height: 68px;
+  min-width: 68px;
+  min-height: 68px;
   padding: 0;
   border-radius: 50%;
-  border: 0;
-  background: var(--coral);
+  border: 2px solid rgba(240, 100, 73, 0.85);
+  background: radial-gradient(circle at 35% 25%, #233341 0%, #111920 100%);
   color: #fff;
   font-size: 24px;
   display: grid;
   place-items: center;
-  box-shadow: var(--shadow-coral);
-  transition: transform 0.18s var(--ease), background 0.18s;
+  overflow: visible;
+  box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.85), 0 0 0 5px rgba(240, 100, 73, 0.16);
+  transition: transform 0.2s var(--ease), box-shadow 0.2s, border-color 0.2s;
 }
-.va-mic-btn:hover { transform: scale(1.05); background: var(--coral-hover); }
-.voice-agent-dock[data-vstate="listening"] .va-mic-btn { animation: vaPulse 1.15s infinite; }
-.voice-agent-dock[data-vstate="processing"] .va-mic-btn { background: var(--amber); color: #16140c; }
-.voice-agent-dock[data-vstate="speaking"] .va-mic-btn { background: var(--forest-light); }
-.voice-agent-dock[data-vstate="error"] .va-mic-btn { background: var(--danger); }
-@keyframes vaPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(240, 100, 73, 0.55); }
-  50% { box-shadow: 0 0 0 12px rgba(240, 100, 73, 0); }
+.va-avatar-svg { width: 62px; height: 62px; border-radius: 50%; display: block; }
+.va-name-tag {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--coral);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+.va-mic-btn:hover { transform: translateY(-3px) scale(1.06); box-shadow: 0 20px 42px -8px rgba(240, 100, 73, 0.55), 0 0 0 7px rgba(240, 100, 73, 0.2); }
+.va-mic-ring {
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px solid rgba(240, 100, 73, 0.38);
+  opacity: 0;
+  pointer-events: none;
+}
+.voice-agent-dock[data-vstate="idle"] .va-mic-ring { animation: vaIdleBreath 3.2s ease-in-out infinite; }
+.voice-agent-dock[data-vstate="listening"] .va-mic-ring { opacity: 1; border-color: var(--coral); animation: vaPulseRing 1.15s ease-out infinite; }
+.voice-agent-dock[data-vstate="processing"] .va-mic-btn { border-color: var(--amber); box-shadow: 0 14px 32px -8px rgba(244, 201, 93, 0.5); }
+.voice-agent-dock[data-vstate="speaking"] .va-mic-btn { border-color: var(--mint); box-shadow: 0 14px 34px -8px rgba(111, 211, 181, 0.5), 0 0 0 6px rgba(111, 211, 181, 0.15); }
+.voice-agent-dock[data-vstate="speaking"] .va-mic-ring { opacity: 1; border-color: var(--mint); animation: vaPulseRing 1.4s ease-out infinite; }
+.voice-agent-dock[data-vstate="error"] .va-mic-btn { border-color: var(--danger); }
+
+@keyframes vaIdleBreath {
+  0%, 100% { opacity: 0.2; transform: scale(0.96); }
+  50% { opacity: 0.55; transform: scale(1.06); }
+}
+@keyframes vaPulseRing {
+  0% { opacity: 0.9; transform: scale(0.94); }
+  100% { opacity: 0; transform: scale(1.36); }
 }
 
-.va-body { flex: 1; min-width: 0; }
+.va-wave { display: none; align-items: flex-end; gap: 2.5px; height: 14px; }
+.voice-agent-dock[data-vstate="listening"] .va-wave,
+.voice-agent-dock[data-vstate="speaking"] .va-wave { display: inline-flex; }
+.va-wave i { display: block; width: 3px; height: 5px; border-radius: 99px; background: var(--coral); animation: vaBar 0.85s ease-in-out infinite; }
+.voice-agent-dock[data-vstate="speaking"] .va-wave i { background: var(--mint); }
+.va-wave i:nth-child(2) { animation-delay: 0.15s; height: 10px; }
+.va-wave i:nth-child(3) { animation-delay: 0.3s; height: 13px; }
+.va-wave i:nth-child(4) { animation-delay: 0.45s; height: 7px; }
+@keyframes vaBar { 0%, 100% { transform: scaleY(0.4); } 50% { transform: scaleY(1.1); } }
+
 .va-state-pill {
-  font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-soft);
+  font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--text-soft);
 }
 .voice-agent-dock[data-vstate="listening"] .va-state-pill { background: var(--coral-soft); color: #ff9c88; }
 .voice-agent-dock[data-vstate="processing"] .va-state-pill { background: var(--amber-soft); color: var(--amber); }
 .voice-agent-dock[data-vstate="speaking"] .va-state-pill { background: rgba(111, 211, 181, 0.16); color: var(--mint); }
 .voice-agent-dock[data-vstate="error"] .va-state-pill { background: var(--danger-soft); color: #ff9aa6; }
 
-.va-transcript { font-size: 13.5px; color: var(--text-soft); margin-top: 5px; line-height: 1.35; overflow-wrap: anywhere; }
-.va-reply { font-size: 13px; font-weight: 600; color: var(--mint); margin-top: 3px; line-height: 1.35; }
-.va-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-@media (max-width: 580px) {
-  .voice-agent-dock { flex-wrap: wrap; }
-  .va-controls { width: 100%; justify-content: flex-end; }
+.va-transcript { font-size: 12.5px; color: var(--text-soft); line-height: 1.35; overflow-wrap: anywhere; }
+.va-reply { font-size: 12.5px; font-weight: 600; color: var(--mint); line-height: 1.35; }
+.va-controls { display: flex; align-items: center; gap: 4px; }
+.va-controls .icon-btn-sm { min-width: 28px; min-height: 28px; font-size: 12px; border-radius: 8px; }
+
+@media (max-width: 820px) {
+  .voice-agent-dock { right: 14px; bottom: 88px; }
+  .va-mic-btn { width: 60px; height: 60px; min-width: 60px; min-height: 60px; }
+  .va-avatar-svg { width: 54px; height: 54px; }
+  body { padding-bottom: 174px; }
 }
 
 /* ==================== MOBILE POLISH ==================== */

@@ -1,4 +1,4 @@
-/* Browser localStorage + IndexedDB adapter for static hosting (e.g. Netlify).
+﻿/* Browser localStorage + IndexedDB adapter for static hosting (e.g. Netlify).
  * Automatically steps aside if a local Python `app.py` backend is running.
  */
 "use strict";
@@ -177,16 +177,16 @@
   };
 
   const VOICES = [
-    { id: "ashwin_en_sports_energetic", label: "Ashwin (EN · Sports Energetic)", lang: "en-IN" },
-    { id: "shubh_en_sports", label: "Shubh (EN · Sports Coach)", lang: "en-IN" },
-    { id: "simran_en_conversation", label: "Simran (EN · Conversational)", lang: "en-IN" },
-    { id: "shubh_enhi_companion", label: "Shubh (Hinglish · Companion)", lang: "hi-IN" },
-    { id: "ishita_enhi_companion", label: "Ishita (Hinglish · Companion)", lang: "hi-IN" },
-    { id: "ratan_hi_sports", label: "Ratan (HI · Sports Coach)", lang: "hi-IN" },
-    { id: "priya_hi_recovery", label: "Priya (HI · Calm Recovery)", lang: "hi-IN" },
-    { id: "gokul_ta_narration", label: "Gokul (TA · Narration)", lang: "ta-IN" },
-    { id: "tarun_te_narration", label: "Tarun (TE · Narration)", lang: "te-IN" },
-    { id: "chetan_kn_conversation", label: "Chetan (KN · Conversational)", lang: "kn-IN" },
+    { id: "ashwin_en_sports_energetic", label: "Ashwin (EN Â· Sports Energetic)", lang: "en-IN" },
+    { id: "shubh_en_sports", label: "Shubh (EN Â· Sports Coach)", lang: "en-IN" },
+    { id: "simran_en_conversation", label: "Simran (EN Â· Conversational)", lang: "en-IN" },
+    { id: "shubh_enhi_companion", label: "Shubh (Hinglish Â· Companion)", lang: "hi-IN" },
+    { id: "ishita_enhi_companion", label: "Ishita (Hinglish Â· Companion)", lang: "hi-IN" },
+    { id: "ratan_hi_sports", label: "Ratan (HI Â· Sports Coach)", lang: "hi-IN" },
+    { id: "priya_hi_recovery", label: "Priya (HI Â· Calm Recovery)", lang: "hi-IN" },
+    { id: "gokul_ta_narration", label: "Gokul (TA Â· Narration)", lang: "ta-IN" },
+    { id: "tarun_te_narration", label: "Tarun (TE Â· Narration)", lang: "te-IN" },
+    { id: "chetan_kn_conversation", label: "Chetan (KN Â· Conversational)", lang: "kn-IN" },
   ];
 
   const uid = () => Math.random().toString(16).slice(2, 12);
@@ -643,7 +643,7 @@
       const activeStations = d.stations.filter((s) => !s.archived);
       const stationList = (activeStations.length ? activeStations : d.stations).map((s) => `id="${s.id}" name="${s.name}" #${s.number || ""} (${s.mode})`).join("; ") || "(none)";
       const ctx = body.context || {};
-      const sys = `You are IronLog's hands-free conversational gym workout agent. Understand English, Hindi, and Hinglish (mixed English exercise names in Hindi sentences). Keep spoken "response" VERY SHORT (max 14 words, in ${cfg.label}). Normalize spoken numbers/units ('do minute'=120s, 'dedh minute'=90s, 'saath kilo'=60kg, 'pichla set'=last set, 'same weight'=inherit last weight). NEVER invent missing weight_kg or reps—return intent='clarification' instead.\nSTATIONS: ${stationList}\nCONTEXT: ${JSON.stringify(ctx)}\nReturn ONLY JSON: {"intent":"start_workout"|"log_set"|"update_last_set"|"undo_last_set"|"start_rest_timer"|"stop_rest_timer"|"next_exercise"|"skip_exercise"|"workout_status"|"finish_workout"|"clarification"|"unknown","workout_type":string|null,"station_id":string|null,"exercise":string|null,"sets":number|null,"weight_kg":number|null,"reps":number|null,"rpe":number|null,"duration_min":number|null,"calories":number|null,"rest_seconds":number|null,"response":string,"needs_clarification":boolean}`;
+      const sys = `You are Rock, IronLog's friendly, motivating human fitness trainer and hands-free workout assistant. Understand English, Hindi, and Hinglish. Keep spoken "response" SHORT (max 16 words, in ${cfg.label}).\nIRONLOG WEBSITE GUIDE (use when user asks where to do anything): Home tab = Streak card, Start Workout, Gym Snaps (+ Snap), Daily Calorie Burn ring & steps, Last Workout, Onboarding. Workout tab = Live timer, manual station logging, Rest countdown timer, + Log Missed. Stations tab = Add/edit/archive gym machines, muscle tags, Auto-Detect photo. Insights tab = Overview (workload chart, heatmap), PRs (all-time records), Muscles (interactive front/back body heatmap), Station (per-machine charts), 1RM (Epley calculator). Header icons = Book icon (Machine Library with animated visual guides, possible exercises with primary/secondary muscles, EN/HI/Hinglish switch, Bulbul audio, + Add as Station), Sparkle icon (Rock AI Chat), Gear icon (Profile, BMI height/weight, daily calorie target, Language, Sarvam API key/voice, Export/Import JSON & CSV).\nNormalize spoken numbers/units ('do minute'=120s, 'dedh minute'=90s, 'saath kilo'=60kg, 'pichla set'=last set, 'same weight'=inherit last weight). NEVER invent missing weight_kg or reps — return intent='clarification' instead.\nFor general fitness questions or "where is X in the app?" questions, return intent='clarification' with a crisp helpful answer in "response".\nSTATIONS: ${stationList}\nCONTEXT: ${JSON.stringify(ctx)}\nReturn ONLY JSON: {"intent":"start_workout"|"log_set"|"update_last_set"|"undo_last_set"|"start_rest_timer"|"stop_rest_timer"|"next_exercise"|"skip_exercise"|"workout_status"|"finish_workout"|"clarification"|"unknown","workout_type":string|null,"station_id":string|null,"exercise":string|null,"sets":number|null,"weight_kg":number|null,"reps":number|null,"rpe":number|null,"duration_min":number|null,"calories":number|null,"rest_seconds":number|null,"response":string,"needs_clarification":boolean}`;
       const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b", response_format: { type: "json_object" }, reasoning_effort: "none", temperature: 0, max_tokens: 320, messages: [{ role: "system", content: sys }, { role: "user", content: transcript }] } });
       const raw = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
       const validIds = new Set(d.stations.map((s) => s.id));
@@ -687,10 +687,40 @@
       const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b", response_format: { type: "json_object" }, reasoning_effort: "none", temperature: 0, max_tokens: 300, messages: [{ role: "system", content: `Parse gym log to JSON {"station_id":string|null,"station_label":string,"mode":"strength"|"cardio","sets":int,"reps":int,"weight":number|null,"rpe":number|null,"ambiguous":boolean,"ambiguity_reason":string}. Stations: ${list}` }, { role: "user", content: body.text }] } });
       return jsonRes({ transcript: body.text, parsed: JSON.parse(r.text) });
     }
-    if (path === "/api/ai/streak-brief" || path === "/api/ai/session-recap" || path === "/api/ai/analyze-insights" || path === "/api/ai/station-insight" || path === "/api/ai/explain-progression" || path === "/api/coach") {
+    if (path === "/api/coach/clear") {
+      d.chat = [];
+      saveData(d);
+      return jsonRes(await buildState(d));
+    }
+    if (path === "/api/coach") {
+      const lang = body.language || d.profile.ai_settings.preferred_language || "en-IN";
+      const cfg = LANGS[lang] || LANGS["en-IN"];
+      const activeSess = d.sessions.find((s) => s.is_active);
+      const completed = d.sessions.filter((s) => !s.is_active).sort((a, b) => b.date.localeCompare(a.date));
+      const lastW = completed[0];
+      const stationNames = d.stations.filter((s) => !s.archived).map((s) => s.name).join(", ") || "none yet";
+      const coachSys =
+        `You are Rock, the built-in human fitness trainer inside IronLog (a personal local-first gym training diary). ` +
+        `Never ask "which diary app?" — you live inside IronLog. Respond briefly (2-4 short sentences) in ${cfg.label}. ` +
+        `FULL APP MAP (help users navigate accurately): ` +
+        `Home tab = Streak counter, Start Workout, Gym Snaps (+ Snap), Daily Active Burn calorie ring & steps, Last Workout, Onboarding. ` +
+        `Workout tab = Live timer, manual station logging, Rest countdown timer, + Log Missed. ` +
+        `Stations tab = Add/edit/archive machines, muscle tags, Auto-Detect photo. ` +
+        `Insights tab = Overview (workload chart, heatmap), PRs (all-time records), Muscles (interactive body heatmap), Station (per-machine charts), 1RM (Epley calculator). ` +
+        `Top header icons = Book (Machine Library with animated visual guides, possible exercises with primary/secondary muscles, EN/HI/Hinglish switch, audio coaching, + Add as Station), Sparkle (Rock AI Coach), Gear (Profile, BMI height/weight, daily calorie target, Language, Sarvam API key/voice, Export/Import JSON & CSV). ` +
+        `Floating Rock avatar button = tap to talk hands-free (English/Hindi/Hinglish) or open chat icon to type/view history. ` +
+        `User stations: ${stationNames}. Active workout: ${activeSess ? `Yes (${(activeSess.entries || []).length} entries logged)` : "No"}. ` +
+        `Last workout: ${lastW ? `${lastW.date}, ${(lastW.entries || []).length} entries` : "none yet"}.`;
+      const history = (d.chat || []).slice(-8).map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") }));
+      const messages = [{ role: "system", content: coachSys }, ...history, { role: "user", content: String(body.message || "").trim() }];
+      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages, max_tokens: 260, temperature: 0.4 } });
+      d.chat.push({ role: "user", content: body.message }, { role: "assistant", content: r.text });
+      saveData(d);
+      return jsonRes({ ...(await buildState(d)), reply: r.text });
+    }
+    if (path === "/api/ai/streak-brief" || path === "/api/ai/session-recap" || path === "/api/ai/analyze-insights" || path === "/api/ai/station-insight" || path === "/api/ai/explain-progression") {
       const msg = body.message || `Summarize briefly for ${path}: ${JSON.stringify(body)}`;
       const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages: [{ role: "user", content: msg }], max_tokens: 260 } });
-      if (path === "/api/coach") { d.chat.push({ role: "user", content: body.message }, { role: "assistant", content: r.text }); saveData(d); return jsonRes({ ...(await buildState(d)), reply: r.text }); }
       return jsonRes({ text: r.text, language: body.language || "en-IN", cached: false });
     }
     if (path === "/api/library/generate") {

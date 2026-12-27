@@ -226,26 +226,6 @@
         <button id="logMissedBtn" class="btn-sm">+ Log Missed</button>
       </div>
 
-      <!-- Persistent Conversational Voice Workout Agent Dock -->
-      <div class="voice-agent-dock" id="voiceAgentDock" data-vstate="idle">
-        <button type="button" class="va-mic-btn" id="vaMicBtn" title="Tap to speak a workout command" aria-label="Voice Workout Agent Microphone">
-          <span class="va-mic-ico" id="vaMicIco">🎙️</span>
-        </button>
-        <div class="va-body">
-          <div class="row" style="gap:8px;align-items:center">
-            <span class="va-state-pill" id="vaStatePill">Idle</span>
-            <span class="small muted mono" id="vaContextChip">Say "Start my pull workout"</span>
-          </div>
-          <div class="va-transcript" id="vaTranscript">Tap mic for English, Hindi, or Hinglish commands.</div>
-          <div class="va-reply" id="vaReply"></div>
-        </div>
-        <div class="va-controls">
-          <button type="button" class="btn-sm btn-ghost" id="vaUndoBtn" style="display:none" title="Undo last voice action">↺ Undo</button>
-          <button type="button" class="icon-btn icon-btn-sm" id="vaMuteBtn" title="Mute spoken responses">🔊</button>
-          <button type="button" class="icon-btn icon-btn-sm" id="vaCancelBtn" style="display:none" title="Stop or cancel">✕</button>
-        </div>
-      </div>
-
       <div id="workoutIdleState" class="card workout-launchpad">
         <div class="launchpad-ring" aria-hidden="true">
           <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
@@ -797,7 +777,24 @@
       <div class="modal-head"><div class="modal-title">Confirm Voice Log</div><button class="btn-ghost btn-sm" id="vcCancelTop">Cancel</button></div>
       <div class="transcript-box" id="vcTranscript"></div>
       <div class="modal-warn" id="vcAmbiguityWarn" style="display:none"></div>
-      <div class="field"><label class="field-label">Station</label><select id="vcStation"></select></div>
+      <div class="field">
+        <div class="row-between" style="margin-bottom:5px">
+          <label class="field-label" style="margin-bottom:0">Station</label>
+          <button type="button" class="btn-ghost btn-sm" id="vcToggleNewStBtn" style="min-height:26px;padding:2px 8px;font-size:11.5px;color:var(--coral)">+ New Station</button>
+        </div>
+        <select id="vcStation"></select>
+        <div id="vcNewStationRow" style="display:none;margin-top:8px;padding:10px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid var(--border)">
+          <div class="small muted" style="margin-bottom:6px">Create station right now &amp; select it:</div>
+          <div class="row" style="gap:6px">
+            <input id="vcNewStName" placeholder="e.g., Bench Press" style="flex:1;min-width:140px;min-height:38px" />
+            <select id="vcNewStMode" style="width:110px;min-height:38px">
+              <option value="strength">Strength</option>
+              <option value="cardio">Cardio</option>
+            </select>
+            <button type="button" id="vcCreateStBtn" class="btn-primary btn-sm" style="min-height:38px">Create</button>
+          </div>
+        </div>
+      </div>
       <div id="vcStrengthFields" class="grid-4">
         <div class="field"><label class="field-label">Sets</label><input id="vcSets" type="number" min="1" value="1" /></div>
         <div class="field"><label class="field-label">Reps</label><input id="vcReps" type="number" min="1" value="10" /></div>
@@ -832,7 +829,7 @@
   <div class="modal-backdrop" id="assistantModal">
     <div class="modal">
       <div class="modal-head">
-        <div class="modal-title">✨ Diary Assistant</div>
+        <div class="modal-title">Rock · AI Coach</div>
         <div class="row">
           <button type="button" class="btn-ghost btn-sm" id="clearAiChatBtn">Clear</button>
           <button type="button" class="btn-ghost btn-sm" id="closeAssistantBtn">Close</button>
@@ -844,6 +841,69 @@
         <button type="button" id="aiMicBtn" class="btn-sm">🎙️</button>
         <button type="submit" class="btn-primary btn-sm">Ask</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Global Floating Trainer "Rock" (Voice + Chat, always reachable) -->
+  <div class="voice-agent-dock" id="voiceAgentDock" data-vstate="idle">
+    <div class="va-panel" id="vaPanel">
+      <div class="va-panel-head">
+        <div class="row" style="gap:7px;align-items:center">
+          <span class="va-trainer-name">Rock</span>
+          <span class="va-state-pill" id="vaStatePill">Idle</span>
+          <span class="va-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="va-controls">
+          <button type="button" class="btn-sm btn-ghost" id="vaUndoBtn" style="display:none;min-height:26px;padding:2px 8px;color:var(--amber);font-size:11px" title="Undo last voice action">↺ Undo</button>
+          <button type="button" class="icon-btn icon-btn-sm" id="vaMuteBtn" title="Mute spoken responses">🔊</button>
+          <button type="button" class="icon-btn icon-btn-sm" id="vaClearBtn" title="Clear Rock chat history">🗑</button>
+          <button type="button" class="icon-btn icon-btn-sm" id="vaCancelBtn" style="display:none" title="Stop or cancel">✕</button>
+          <button type="button" class="icon-btn icon-btn-sm" id="vaClosePanelBtn" title="Minimize">▾</button>
+        </div>
+      </div>
+      <div class="small muted mono" id="vaContextChip" style="margin-top:4px">Say or type: "Start my pull workout"</div>
+      <div class="va-chat-history" id="vaChatHistory"></div>
+      <div class="va-transcript" id="vaTranscript" style="display:none"></div>
+      <div class="va-reply" id="vaReply" style="display:none"></div>
+      <form class="va-input-row" id="vaChatForm">
+        <input id="vaTextInput" placeholder="Chat with Rock or ask where anything is..." autocomplete="off" />
+        <button type="submit" id="vaSendBtn" class="btn-primary btn-sm va-send-btn" title="Send message">↑</button>
+      </form>
+    </div>
+
+    <div class="va-fab-stack">
+      <button type="button" class="va-chat-toggle" id="vaChatToggleBtn" title="Open Rock chat history">💬</button>
+      <button type="button" class="va-mic-btn" id="vaMicBtn" title="Tap to talk with Rock (Coach)" aria-label="Talk to Rock Fitness Trainer">
+        <span class="va-mic-ring" aria-hidden="true"></span>
+        <!-- Human Fitness Trainer SVG Avatar ("Rock") -->
+        <svg class="va-avatar-svg" id="vaAvatarSvg" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+          <defs>
+            <linearGradient id="rockShirt" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#1a544c"/>
+              <stop offset="100%" stop-color="#0d2b26"/>
+            </linearGradient>
+          </defs>
+          <!-- Shoulders / Coach Tank -->
+          <path d="M10,64 C11,48 20,42 32,42 C44,42 53,48 54,64 Z" fill="url(#rockShirt)"/>
+          <path d="M24,42 L32,50 L40,42" fill="none" stroke="#f06449" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Neck -->
+          <rect x="27" y="34" width="10" height="10" rx="4" fill="#d9a077"/>
+          <!-- Head -->
+          <ellipse cx="32" cy="26" rx="11.5" ry="13" fill="#e5b089"/>
+          <!-- Hair + Athletic Coral Headband -->
+          <path d="M20.5,23 C20.5,13 25,9.5 32,9.5 C39,9.5 43.5,13 43.5,23 C41,18 37,16 32,16 C27,16 23,18 20.5,23 Z" fill="#1e2229"/>
+          <rect x="20.4" y="18.2" width="23.2" height="3.8" rx="1.9" fill="#f06449"/>
+          <!-- Friendly confident eyes & smile -->
+          <circle cx="27.5" cy="26.5" r="1.4" fill="#1e2229"/>
+          <circle cx="36.5" cy="26.5" r="1.4" fill="#1e2229"/>
+          <path d="M27.5,31.5 Q32,35.2 36.5,31.5" fill="none" stroke="#7d4c32" stroke-width="2" stroke-linecap="round"/>
+          <!-- Subtle headset mic -->
+          <path d="M43.5,26 C45.5,26 45.5,32 41,33.5" fill="none" stroke="#f5f2eb" stroke-width="1.6" stroke-linecap="round"/>
+          <circle cx="40.5" cy="33.5" r="1.6" fill="#f4c95d"/>
+        </svg>
+        <span class="va-mic-ico" id="vaMicIco" style="display:none">🎙️</span>
+        <span class="va-name-tag">ROCK</span>
+      </button>
     </div>
   </div>
 

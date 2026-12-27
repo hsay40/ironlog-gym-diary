@@ -1023,11 +1023,66 @@ function openVoiceConfirmModal(transcript, parsed) {
   }
 
   const sel = $("vcStation");
-  sel.innerHTML = `<option value="">-- Select Station --</option>` + state.stations.map((s) =>
-    `<option value="${esc(s.id)}" ${s.id === parsed.station_id ? "selected" : ""}>${s.number ? `#${esc(s.number)} ` : ""}${esc(s.name)} (${s.mode})</option>`
-  ).join("");
+  const fillVcStations = (selectedId) => {
+    sel.innerHTML = `<option value="">-- Select Station --</option>` + state.stations.map((s) =>
+      `<option value="${esc(s.id)}" ${s.id === selectedId ? "selected" : ""}>${s.number ? `#${esc(s.number)} ` : ""}${esc(s.name)} (${s.mode})</option>`
+    ).join("") + `<option value="__new__">+ Create new station…</option>`;
+  };
+  fillVcStations(parsed.station_id);
+
+  const newRow = $("vcNewStationRow");
+  const newName = $("vcNewStName");
+  const newMode = $("vcNewStMode");
+  const suggestedName = (parsed.station_label || "").trim();
+  newName.value = (!parsed.station_id && suggestedName) ? suggestedName : "";
+  newMode.value = parsed.mode === "cardio" ? "cardio" : "strength";
+  // Auto-open quick-create box if no station exists or voice mentioned a missing station
+  newRow.style.display = (!state.stations.length || !parsed.station_id) ? "block" : "none";
+
+  $("vcToggleNewStBtn").onclick = () => {
+    const show = newRow.style.display === "none";
+    newRow.style.display = show ? "block" : "none";
+    if (show) {
+      if (!newName.value && suggestedName) newName.value = suggestedName;
+      newName.focus();
+    }
+  };
+
+  $("vcCreateStBtn").onclick = async () => {
+    const nm = newName.value.trim();
+    if (!nm) { showToast("Enter a station name first.", true); newName.focus(); return; }
+    const btn = $("vcCreateStBtn");
+    btn.disabled = true; btn.textContent = "Adding…";
+    try {
+      const fd = new FormData();
+      fd.append("name", nm);
+      fd.append("mode", newMode.value || "strength");
+      fd.append("weight_increment", newMode.value === "cardio" ? "1" : "2.5");
+      const res = await fetch("/api/stations/create", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not create station");
+      render(data);
+      const created = data.created_station || data.stations[data.stations.length - 1];
+      fillVcStations(created.id);
+      sel.value = created.id;
+      newRow.style.display = "none";
+      syncMode();
+      showToast(`Created "${created.name}" & selected!`);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      btn.disabled = false; btn.textContent = "Create";
+    }
+  };
 
   const syncMode = () => {
+    if (sel.value === "__new__") {
+      newRow.style.display = "block";
+      sel.value = "";
+      if (!newName.value && suggestedName) newName.value = suggestedName;
+      newName.focus();
+      return;
+    }
     const st = state.stations.find((x) => x.id === sel.value);
     const isCardio = st ? st.mode === "cardio" : parsed.mode === "cardio";
     $("vcStrengthFields").style.display = isCardio ? "none" : "grid";
@@ -2230,20 +2285,20 @@ async function openShareModal(summary = null, snap = null) {
       ctx.fillStyle = scrim; ctx.fillRect(0, 0, W, H);
     } catch (_) {}
   }
-  ctx.fillStyle = "rgba(11,13,15,0.72)"; roundRect(ctx, 72, 96, 460, 74, 37); ctx.fill();
-  ctx.strokeStyle = "rgba(200,255,62,0.6)"; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = "#c8ff3e"; ctx.font = "800 28px Inter, system-ui, sans-serif";
+  ctx.fillStyle = "rgba(18,22,29,0.78)"; roundRect(ctx, 72, 96, 460, 74, 37); ctx.fill();
+  ctx.strokeStyle = "rgba(240,100,73,0.75)"; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = "#f06449"; ctx.font = "800 28px Inter, system-ui, sans-serif";
   ctx.fillText((state.profile.nickname ? `${state.profile.nickname.toUpperCase()} · ` : "") + "IRONLOG", 112, 143);
   const st = state.streaks, info = st[st.mode || "weekly"];
   const cy = photo ? 1160 : 680;
-  ctx.fillStyle = "rgba(11,13,15,0.74)"; roundRect(ctx, 72, cy, W - 144, 390, 42); ctx.fill();
-  ctx.strokeStyle = "rgba(255,149,0,0.72)"; ctx.lineWidth = 4; ctx.stroke();
-  ctx.font = "800 124px Inter, system-ui, sans-serif"; ctx.fillStyle = info.status === "frozen" ? "#62c8ff" : "#ffb84d";
+  ctx.fillStyle = "rgba(18,60,54,0.86)"; roundRect(ctx, 72, cy, W - 144, 390, 42); ctx.fill();
+  ctx.strokeStyle = "rgba(244,201,93,0.78)"; ctx.lineWidth = 4; ctx.stroke();
+  ctx.font = "800 124px Inter, system-ui, sans-serif"; ctx.fillStyle = info.status === "frozen" ? "#6db4e8" : "#f4c95d";
   ctx.fillText(`${info.status === "frozen" ? "❄️" : info.status === "expiring" ? "⏳" : "🔥"} ${info.streak}`, 124, cy + 168);
-  ctx.font = "800 44px Inter, system-ui, sans-serif"; ctx.fillStyle = "#ffffff";
+  ctx.font = "800 44px Inter, system-ui, sans-serif"; ctx.fillStyle = "#f5f2eb";
   ctx.fillText(st.mode === "weekly" ? "WEEK STREAK" : "DAY STREAK", 130, cy + 240);
   const ts = summary || state.dashboard.last_workout;
-  ctx.font = "600 30px ui-monospace, monospace"; ctx.fillStyle = "#c8ff3e";
+  ctx.font = "600 30px ui-monospace, monospace"; ctx.fillStyle = "#6fd3b5";
   ctx.fillText(ts ? `${fmtNum(ts.total_points)} PTS · ${fmtShortDur(ts.duration_sec)} · ${ts.total_sets} SETS` : `BEST ${info.best}${st.mode === "weekly" ? "W" : "D"}`, 130, cy + 318);
   lastShareBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
 }
@@ -2285,14 +2340,48 @@ if ($("stopRestBtn")) {
   });
 }
 
+// Persistent Rock voice + chat history (stored locally)
+const ROCK_HIST_KEY = "ironlog_rock_history_v1";
+let vaHistory = [];
+try { vaHistory = JSON.parse(localStorage.getItem(ROCK_HIST_KEY) || "[]"); if (!Array.isArray(vaHistory)) vaHistory = []; } catch (_) { vaHistory = []; }
+
+function renderVaHistory() {
+  const box = $("vaChatHistory");
+  if (!box) return;
+  if (!vaHistory.length) {
+    box.innerHTML = `<div class="va-msg rock"><span class="va-msg-meta">Rock · Coach</span>Hey! I'm Rock. Tap my avatar to talk hands-free, or type below — I can log sets, start rest timers, or show you where anything is in IronLog.</div>`;
+    return;
+  }
+  box.innerHTML = vaHistory.slice(-24).map((m) =>
+    `<div class="va-msg ${m.role === "user" ? "user" : "rock"}"><span class="va-msg-meta">${m.role === "user" ? (m.via === "voice" ? "You · Voice" : "You") : "Rock · Coach"}</span>${esc(m.text)}</div>`
+  ).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function pushVaMessage(role, text, via = "chat") {
+  const clean = String(text || "").trim();
+  if (!clean) return;
+  vaHistory.push({ role, text: clean, via, ts: Date.now() });
+  if (vaHistory.length > 40) vaHistory = vaHistory.slice(-40);
+  try { localStorage.setItem(ROCK_HIST_KEY, JSON.stringify(vaHistory)); } catch (_) {}
+  renderVaHistory();
+}
+
 function setVoiceState(nextState, transcript = null, reply = null) {
   vaState = nextState;
   const dock = $("voiceAgentDock");
   if (!dock) return;
   dock.dataset.vstate = nextState;
-  const labels = { idle: "Idle", listening: "Listening…", processing: "Processing…", speaking: "Speaking…", error: "Error" };
+  const labels = { idle: "Ready", listening: "Listening…", processing: "Thinking…", speaking: "Speaking…", error: "Error" };
   if ($("vaStatePill")) $("vaStatePill").textContent = labels[nextState] || nextState;
-  if ($("vaMicIco")) $("vaMicIco").textContent = nextState === "listening" ? "⏹" : nextState === "processing" ? "⏳" : nextState === "speaking" ? "🔊" : "🎙️";
+  const avatar = $("vaAvatarSvg");
+  const ico = $("vaMicIco");
+  if (avatar && ico) {
+    const showAvatar = nextState === "idle" || nextState === "speaking";
+    avatar.style.display = showAvatar ? "block" : "none";
+    ico.style.display = showAvatar ? "none" : "inline";
+    ico.textContent = nextState === "listening" ? "⏹" : nextState === "processing" ? "⏳" : "!";
+  }
   if ($("vaCancelBtn")) $("vaCancelBtn").style.display = (nextState === "listening" || nextState === "processing" || nextState === "speaking") ? "inline-flex" : "none";
   if (transcript !== null && $("vaTranscript")) $("vaTranscript").textContent = transcript;
   if (reply !== null && $("vaReply")) $("vaReply").textContent = reply;
@@ -2345,6 +2434,7 @@ function stopAgentSpeech() {
 async function speakAgent(text) {
   const clean = String(text || "").trim();
   if (!clean) { setVoiceState("idle"); return; }
+  pushVaMessage("rock", clean, "voice");
   if (vaMuted) { setVoiceState("idle", null, clean); return; }
   stopAgentSpeech();
   setVoiceState("speaking", null, clean);
@@ -2553,7 +2643,7 @@ async function executeAgentAction(action) {
   await speakAgent(spoken || "Sorry, I didn't catch that. Try saying log bench press 60 kg 10 reps.");
 }
 
-async function processAgentTranscript(transcript) {
+async function processAgentTranscript(transcript, via = "voice") {
   const clean = String(transcript || "").trim();
   if (!clean) { setVoiceState("idle"); return; }
   // Duplicate-transcript guard (4-second window)
@@ -2564,6 +2654,8 @@ async function processAgentTranscript(transcript) {
   }
   vaLastTranscriptKey = key;
   vaLastTranscriptTs = Date.now();
+  pushVaMessage("user", clean, via);
+  if ($("voiceAgentDock")) $("voiceAgentDock").classList.add("panel-open");
 
   setVoiceState("processing", `"${clean}"`, "Understanding command…");
   if (vaAbort) vaAbort.abort();
@@ -2623,9 +2715,11 @@ if ($("vaMicBtn")) {
         if (!blobs.length) { if (vaState === "listening") setVoiceState("idle"); return; }
         setVoiceState("processing", "Transcribing with Sarvam Saaras…", "");
         try {
-          const audioBlob = new Blob(blobs, { type: vaRecorder.mimeType || "audio/webm" });
+          const mimeRaw = (vaRecorder.mimeType || blobs[0].type || "audio/webm").toLowerCase();
+          const ext = mimeRaw.includes("mp4") ? "mp4" : mimeRaw.includes("ogg") ? "ogg" : mimeRaw.includes("wav") ? "wav" : "webm";
+          const audioBlob = new Blob(blobs, { type: mimeRaw.split(";")[0] || `audio/${ext}` });
           const fd = new FormData();
-          fd.append("audio", audioBlob, "command.webm");
+          fd.append("audio", audioBlob, `command.${ext}`);
           const res = await fetch("/api/transcribe", { method: "POST", body: fd });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || "Transcription failed");
@@ -2672,6 +2766,40 @@ if ($("vaUndoBtn")) {
   });
 }
 
+if ($("vaChatToggleBtn")) {
+  $("vaChatToggleBtn").addEventListener("click", () => {
+    const dock = $("voiceAgentDock");
+    if (!dock) return;
+    dock.classList.toggle("panel-open");
+    renderVaHistory();
+    if (dock.classList.contains("panel-open") && $("vaTextInput")) $("vaTextInput").focus();
+  });
+}
+if ($("vaClosePanelBtn")) {
+  $("vaClosePanelBtn").addEventListener("click", () => {
+    if ($("voiceAgentDock")) $("voiceAgentDock").classList.remove("panel-open");
+  });
+}
+if ($("vaClearBtn")) {
+  $("vaClearBtn").addEventListener("click", () => {
+    vaHistory = [];
+    try { localStorage.removeItem(ROCK_HIST_KEY); } catch (_) {}
+    renderVaHistory();
+    showToast("Rock chat cleared");
+  });
+}
+if ($("vaChatForm")) {
+  $("vaChatForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = $("vaTextInput");
+    const txt = (inp?.value || "").trim();
+    if (!txt) return;
+    inp.value = "";
+    await processAgentTranscript(txt, "chat");
+  });
+}
+
 // Boot
+renderVaHistory();
 updateCalc();
 api("/api/state").then(render).catch((err) => showToast(err.message, true));
