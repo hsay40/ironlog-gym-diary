@@ -210,6 +210,23 @@
     return `${d.getFullYear()}-W${String(wk).padStart(2, "0")}`;
   }
 
+  function defaultStations() {
+    const ts = nowIso();
+    const list = [
+      { id: "def_bench", name: "Bench Press", number: "1", mode: "strength", weight_increment: 2.5, primary_muscles: ["chest"], secondary_muscles: ["front_delts", "triceps"] },
+      { id: "def_incline", name: "Incline Chest Press", number: "2", mode: "strength", weight_increment: 2.5, primary_muscles: ["chest", "front_delts"], secondary_muscles: ["triceps"] },
+      { id: "def_latpull", name: "Lat Pulldown", number: "3", mode: "strength", weight_increment: 5, primary_muscles: ["lats", "upper_back"], secondary_muscles: ["biceps", "rear_delts"] },
+      { id: "def_row", name: "Seated Cable Row", number: "4", mode: "strength", weight_increment: 5, primary_muscles: ["lats", "upper_back"], secondary_muscles: ["biceps", "rear_delts"] },
+      { id: "def_ohp", name: "Shoulder Press", number: "5", mode: "strength", weight_increment: 2.5, primary_muscles: ["front_delts", "side_delts"], secondary_muscles: ["triceps"] },
+      { id: "def_legpress", name: "Leg Press", number: "6", mode: "strength", weight_increment: 10, primary_muscles: ["quads", "glutes"], secondary_muscles: ["hamstrings", "calves"] },
+      { id: "def_squat", name: "Squat Rack", number: "7", mode: "strength", weight_increment: 5, primary_muscles: ["quads", "glutes"], secondary_muscles: ["hamstrings", "lower_back"] },
+      { id: "def_curl", name: "Bicep Curl", number: "8", mode: "strength", weight_increment: 1.25, primary_muscles: ["biceps"], secondary_muscles: ["forearms"] },
+      { id: "def_tricep", name: "Tricep Pushdown", number: "9", mode: "strength", weight_increment: 2.5, primary_muscles: ["triceps"], secondary_muscles: ["forearms"] },
+      { id: "def_treadmill", name: "Treadmill", number: "10", mode: "cardio", weight_increment: 1, primary_muscles: ["quads", "calves"], secondary_muscles: ["glutes", "hamstrings"] },
+    ];
+    return list.map((s) => ({ ...s, photo_idb: null, archived: false, created_at: ts, updatedAt: ts }));
+  }
+
   function defaultData() {
     return {
       version: 3,
@@ -218,7 +235,7 @@
         body_weight_kg: 70, height_cm: 170, daily_cal_target: 450, strength_met: 5, updatedAt: nowIso(),
         ai_settings: { enabled: true, api_key: "", preferred_language: "en-IN", preferred_voice: "ashwin_en_sports_energetic", device_tts_fallback: true },
       },
-      stations: [], sessions: [], frozen_weeks: [], daily_activity: {}, machine_library: [],
+      stations: defaultStations(), sessions: [], frozen_weeks: [], daily_activity: {}, machine_library: [],
       progression_snapshots: {}, ai_cache: {}, snaps: [], chat: [],
     };
   }
@@ -501,7 +518,9 @@
       } else {
         const st = d.stations.find((x) => x.id === fields.id);
         if (st) {
-          Object.assign(st, { name: fields.name || st.name, number: fields.number ?? st.number, mode: fields.mode || st.mode, weight_increment: clampNum(fields.weight_increment, 0.25, 50, st.weight_increment || 2.5), primary_muscles: String(fields.primary_muscles || "").split(",").filter(Boolean), secondary_muscles: String(fields.secondary_muscles || "").split(",").filter(Boolean), updatedAt: nowIso() });
+          const nextPrim = fields.primary_muscles !== undefined ? String(fields.primary_muscles || "").split(",").filter(Boolean) : st.primary_muscles;
+          const nextSec = fields.secondary_muscles !== undefined ? String(fields.secondary_muscles || "").split(",").filter(Boolean) : st.secondary_muscles;
+          Object.assign(st, { name: fields.name || st.name, number: fields.number ?? st.number, mode: fields.mode || st.mode, weight_increment: clampNum(fields.weight_increment, 0.25, 50, st.weight_increment || 2.5), primary_muscles: nextPrim, secondary_muscles: nextSec, updatedAt: nowIso() });
           if (photoBlob) st.photo_idb = await idbPut(`station:${st.id}`, photoBlob);
         }
         saveData(d); return jsonRes(await buildState(d));

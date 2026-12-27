@@ -909,20 +909,66 @@ function renderWorkout() {
           </div>`;
       }
       const defaultWt = prog?.latest?.max_weight || 20;
+      const inc = Number(st.weight_increment) || 2.5;
       return `
         <div class="logger-card" data-logst="${esc(st.id)}">
           <div class="logger-top"><div style="font-weight:700">${label}</div><span class="badge lime">Strength</span></div>
           <div class="logger-grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
             <div><label class="field-label">Sets</label><input class="in-sets" type="number" min="1" value="3" /></div>
             <div><label class="field-label">Reps</label><input class="in-reps" type="number" min="1" value="10" /></div>
-            <div><label class="field-label">Wt kg</label><input class="in-wt" type="number" min="0" step="0.5" value="${defaultWt}" /></div>
-            <div><label class="field-label">Add kg</label><input class="in-add" type="number" min="0" step="0.5" value="0" /></div>
+            <div><label class="field-label">Wt kg</label><input class="in-wt" type="number" min="0" step="0.25" value="${defaultWt}" /></div>
+            <div><label class="field-label">Add kg</label><input class="in-add" type="number" min="0" step="0.25" value="0" /></div>
             <div><label class="field-label">RPE</label><input class="in-rpe" type="number" min="1" max="10" step="0.5" placeholder="opt" /></div>
+          </div>
+          <div class="row-between" style="margin-top:8px;gap:6px">
+            <div class="row" style="gap:5px">
+              <span class="mono small muted">Inc</span>
+              <input class="in-inc" data-incst="${esc(st.id)}" type="number" min="0.25" max="50" step="0.25" value="${inc}" style="width:68px;min-height:32px;padding:3px 7px;font-size:12px" title="Weight increment (kg) for this machine" />
+              <span class="mono small muted">kg</span>
+            </div>
+            <div class="row" style="gap:5px">
+              <button type="button" class="btn-sm" data-stepwt="-1" data-stepsid="${esc(st.id)}" style="min-height:32px;padding:2px 11px;font-size:13px" title="Decrease weight by increment">−${inc}</button>
+              <button type="button" class="btn-sm" data-stepwt="1" data-stepsid="${esc(st.id)}" style="min-height:32px;padding:2px 11px;font-size:13px" title="Increase weight by increment">+${inc}</button>
+            </div>
           </div>
           ${progHtml}
           <button class="btn-primary btn-block btn-sm" style="margin-top:10px" data-logbtn="${esc(st.id)}">Log Sets</button>
         </div>`;
     }).join("");
+
+    // Inline weight increment editor & ± quick-step buttons
+    loggers.querySelectorAll("[data-incst]").forEach((inp) => {
+      inp.addEventListener("change", async () => {
+        const sid = inp.dataset.incst;
+        const val = Math.max(0.25, Math.min(50, Number(inp.value) || 2.5));
+        inp.value = val;
+        const card = inp.closest(".logger-card");
+        if (card) {
+          const decBtn = card.querySelector('[data-stepwt="-1"]');
+          const incBtn = card.querySelector('[data-stepwt="1"]');
+          if (decBtn) decBtn.textContent = `−${val}`;
+          if (incBtn) incBtn.textContent = `+${val}`;
+        }
+        try {
+          await api("/api/stations/update", { id: sid, weight_increment: val });
+          const stObj = state.stations.find((x) => x.id === sid);
+          if (stObj) stObj.weight_increment = val;
+          showToast(`Increment saved: ${val} kg`);
+        } catch (err) { showToast(err.message, true); }
+      });
+    });
+    loggers.querySelectorAll("[data-stepwt]").forEach((btn) => {
+      btn.onclick = () => {
+        const card = btn.closest(".logger-card");
+        if (!card) return;
+        const wtIn = card.querySelector(".in-wt");
+        const incIn = card.querySelector(".in-inc");
+        const step = Number(incIn?.value) || 2.5;
+        const dir = Number(btn.dataset.stepwt) || 1;
+        const cur = Number(wtIn?.value) || 0;
+        if (wtIn) wtIn.value = Math.max(0, Math.round((cur + dir * step) * 100) / 100);
+      };
+    });
 
     loggers.querySelectorAll("[data-logbtn]").forEach((btn) => {
       btn.onclick = async () => {
