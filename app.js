@@ -1120,11 +1120,65 @@ function renderWorkout() {
         ? `${e.duration_min} min · ${e.calories} cal · ${fmtNum(e.points)} pts`
         : `${e.sets}×${e.reps} @ ${e.weight} kg${e.additional_weight ? ` (+${e.additional_weight})` : ""}${rpeTxt} · 1RM ${fmtNum(e.e1rm)} · ${fmtNum(e.points)} pts`;
       return `
-        <div class="entry-row">
-          <div><div class="entry-title">${label}</div><div class="entry-meta ${e.mode === "cardio" ? "cardio" : ""}">${detail}</div></div>
-          <button class="btn-ghost btn-sm" data-edel="${esc(e.id)}" style="color:#ff8e99">×</button>
+        <div class="entry-row" data-erow="${esc(e.id)}" style="flex-direction:column;align-items:stretch;gap:8px">
+          <div class="row-between">
+            <div><div class="entry-title">${label}</div><div class="entry-meta ${e.mode === "cardio" ? "cardio" : ""}">${detail}</div></div>
+            <div class="row" style="gap:2px">
+              <button type="button" class="btn-ghost btn-sm" data-eedit="${esc(e.id)}" title="Edit this set">✎</button>
+              <button type="button" class="btn-ghost btn-sm" data-edel="${esc(e.id)}" style="color:#ff8e99" title="Delete this set">×</button>
+            </div>
+          </div>
+          <div class="eedit-form" data-eform="${esc(e.id)}" style="display:none;gap:6px;flex-wrap:wrap;align-items:center;padding-top:6px;border-top:1px solid var(--border-soft)">
+            ${e.mode === "cardio"
+              ? `<input class="ee-dur" type="number" min="1" value="${e.duration_min || 10}" style="width:76px;min-height:34px;padding:4px 8px;font-size:12px" placeholder="Min" />
+                 <input class="ee-cal" type="number" min="0" value="${e.calories || 0}" style="width:82px;min-height:34px;padding:4px 8px;font-size:12px" placeholder="Cal" />`
+              : `<input class="ee-sets" type="number" min="1" value="${e.sets || 1}" style="width:60px;min-height:34px;padding:4px 7px;font-size:12px" title="Sets" />
+                 <span class="muted small">×</span>
+                 <input class="ee-reps" type="number" min="1" value="${e.reps || 1}" style="width:62px;min-height:34px;padding:4px 7px;font-size:12px" title="Reps" />
+                 <span class="muted small">@</span>
+                 <input class="ee-wt" type="number" min="0" step="0.25" value="${e.weight || 0}" style="width:74px;min-height:34px;padding:4px 7px;font-size:12px" title="Weight (kg)" />
+                 <input class="ee-rpe" type="number" min="1" max="10" step="0.5" value="${e.rpe ?? ""}" placeholder="RPE" style="width:62px;min-height:34px;padding:4px 7px;font-size:12px" title="RPE" />`}
+            <button type="button" class="btn-primary btn-sm" data-esave="${esc(e.id)}" style="min-height:34px;padding:4px 12px">Save</button>
+            <button type="button" class="btn-ghost btn-sm" data-ecancel="${esc(e.id)}" style="min-height:34px;padding:4px 10px">Cancel</button>
+          </div>
         </div>`;
     }).join("");
+    list.querySelectorAll("[data-eedit]").forEach((btn) => {
+      btn.onclick = () => {
+        const f = list.querySelector(`[data-eform="${CSS.escape(btn.dataset.eedit)}"]`);
+        if (f) f.style.display = f.style.display === "none" ? "flex" : "none";
+      };
+    });
+    list.querySelectorAll("[data-ecancel]").forEach((btn) => {
+      btn.onclick = () => {
+        const f = list.querySelector(`[data-eform="${CSS.escape(btn.dataset.ecancel)}"]`);
+        if (f) f.style.display = "none";
+      };
+    });
+    list.querySelectorAll("[data-esave]").forEach((btn) => {
+      btn.onclick = async () => {
+        const eid = btn.dataset.esave;
+        const entry = sess.entries.find((x) => x.id === eid);
+        const f = list.querySelector(`[data-eform="${CSS.escape(eid)}"]`);
+        if (!entry || !f) return;
+        const patch = { session_id: sess.id, entry_id: eid };
+        if (entry.mode === "cardio") {
+          patch.duration_min = Math.max(1, Number(f.querySelector(".ee-dur").value) || 1);
+          patch.calories = Math.max(0, Number(f.querySelector(".ee-cal").value) || 0);
+        } else {
+          patch.sets = Math.max(1, Math.round(Number(f.querySelector(".ee-sets").value) || 1));
+          patch.reps = Math.max(1, Math.round(Number(f.querySelector(".ee-reps").value) || 1));
+          patch.weight = Math.max(0, Number(f.querySelector(".ee-wt").value) || 0);
+          const rv = f.querySelector(".ee-rpe").value;
+          patch.rpe = rv === "" ? null : Math.max(1, Math.min(10, Number(rv)));
+        }
+        btn.disabled = true;
+        try {
+          render(await api("/api/sessions/entry/update", patch));
+          showToast("Set updated!");
+        } catch (err) { showToast(err.message, true); btn.disabled = false; }
+      };
+    });
     list.querySelectorAll("[data-edel]").forEach((btn) => {
       btn.onclick = async () => {
         try { render(await api("/api/sessions/entry/delete", { session_id: sess.id, entry_id: btn.dataset.edel })); }
@@ -2585,12 +2639,25 @@ function buildAgentContext() {
     sets: r.total_sets,
     stations: [...new Set((r.entries || []).map((e) => e.station_name))].slice(0, 4),
   }));
-  const prs = (state?.insights?.station_pbs || []).slice(0, 6).map((p) => ({
-    station: p.name,
-    best_1rm: p.pb?.max_e1rm || null,
-    best_wt: p.pb?.max_weight || null,
-    status: p.progression_status || "—",
-  }));
+  // Merge PRs across BOTH completed sessions AND active session entries (so just-logged sets count immediately!)
+  const prMap = {};
+  (state?.insights?.station_pbs || []).forEach((p) => {
+    prMap[p.station_id] = {
+      station: p.name,
+      best_1rm: p.pb?.max_e1rm || 0,
+      best_wt: p.pb?.max_weight || 0,
+      status: p.progression_status || "—",
+    };
+  });
+  (sess?.entries || []).forEach((e) => {
+    if (e.mode !== "strength") return;
+    const prev = prMap[e.station_id] || { station: e.station_name || e.exercise_name, best_1rm: 0, best_wt: 0, status: "Active" };
+    const totW = (e.weight || 0) + (e.additional_weight || 0);
+    if (totW > prev.best_wt) prev.best_wt = totW;
+    if ((e.e1rm || 0) > prev.best_1rm) prev.best_1rm = e.e1rm;
+    prMap[e.station_id] = prev;
+  });
+  const prs = Object.values(prMap).slice(0, 12);
   const plateaus = Object.values(state?.progressions || {})
     .filter((p) => p && (p.status === "Potential Plateau" || p.status === "Recent Decline"))
     .slice(0, 4)
