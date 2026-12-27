@@ -515,6 +515,20 @@
     if (path === "/api/sessions/discard") { d.sessions = d.sessions.filter((s) => !s.is_active); saveData(d); return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/delete") { d.sessions = d.sessions.filter((s) => s.id !== body.id); saveData(d); return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/entry") { const s = d.sessions.find((x) => x.is_active); const st = d.stations.find((x) => x.id === body.station_id); if (!s || !st) return jsonRes({ error: "Invalid session or station" }, 400); const en = enrichEntry(body, st); s.entries.push(en); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), logged_entry: en }); }
+    if (path === "/api/sessions/entry/update") {
+      const s = body.session_id ? d.sessions.find((x) => x.id === body.session_id) : d.sessions.find((x) => x.is_active);
+      if (!s || !s.entries.length) return jsonRes({ error: "No logged set to update." }, 400);
+      const idx = body.entry_id ? s.entries.findIndex((e) => e.id === body.entry_id) : s.entries.length - 1;
+      if (idx < 0) return jsonRes({ error: "Set not found." }, 404);
+      const cur = { ...s.entries[idx] };
+      ["sets", "reps", "weight", "additional_weight", "rpe", "duration_min", "calories"].forEach((k) => { if (body[k] !== undefined && body[k] !== null) cur[k] = body[k]; });
+      const st = d.stations.find((x) => x.id === cur.station_id);
+      const updated = { ...enrichEntry(cur, st), id: cur.id, logged_at: cur.logged_at || nowIso() };
+      s.entries[idx] = updated;
+      s.updatedAt = nowIso();
+      saveData(d);
+      return jsonRes({ ...(await buildState(d)), updated_entry: updated });
+    }
     if (path === "/api/sessions/repeat-last") { const s = d.sessions.find((x) => x.is_active); if (!s || !s.entries.length) return jsonRes({ error: "No previous set." }, 400); const last = { ...s.entries[s.entries.length - 1], id: uid(), logged_at: nowIso() }; s.entries.push(last); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), logged_entry: last }); }
     if (path === "/api/sessions/entry/delete") { const s = d.sessions.find((x) => x.id === body.session_id); if (s) { s.entries = s.entries.filter((e) => e.id !== body.entry_id); s.updatedAt = nowIso(); } saveData(d); return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/retroactive") { const entries = (body.entries || []).map((e) => enrichEntry({ ...e, logged_at: `${body.date}T12:00:00` }, d.stations.find((x) => x.id === e.station_id))); const s = { id: uid(), date: body.date, started_at: `${body.date}T12:00:00`, duration_sec: clampNum(body.duration_min, 1, 600, 45) * 60, is_active: false, retroactive: true, updatedAt: nowIso(), entries }; d.sessions.push(s); saveData(d); return jsonRes({ ...(await buildState(d)), summary: summarizeSession(s) }); }
@@ -621,6 +635,53 @@
       return jsonRes(await callSarvamFn({ action: "tts", text: body.text, target_language_code: cfg.tts, speaker: matchingVoice }));
     }
     if (path === "/api/ai/translate") { const cfg = LANGS[body.target_language] || LANGS["hi-IN"]; return jsonRes(await callSarvamFn({ action: "translate", input: body.text, target_language_code: cfg.tts, mode: body.target_language === "enhi" ? "code-mixed" : undefined, output_script: body.target_language === "enhi" ? "roman" : undefined })); }
+    if (path === "/api/ai/voice-agent") {
+      const transcript = String(body.transcript || body.text || "").trim();
+      if (!transcript) return jsonRes({ error: "Transcript is empty." }, 400);
+      const lang = body.language || d.profile.ai_settings.preferred_language || "en-IN";
+      const cfg = LANGS[lang] || LANGS["en-IN"];
+      const activeStations = d.stations.filter((s) => !s.archived);
+      const stationList = (activeStations.length ? activeStations : d.stations).map((s) => `id="${s.id}" name="${s.name}" #${s.number || ""} (${s.mode})`).join("; ") || "(none)";
+      const ctx = body.context || {};
+      const sys = `You are IronLog's hands-free conversational gym workout agent. Understand English, Hindi, and Hinglish (mixed English exercise names in Hindi sentences). Keep spoken "response" VERY SHORT (max 14 words, in ${cfg.label}). Normalize spoken numbers/units ('do minute'=120s, 'dedh minute'=90s, 'saath kilo'=60kg, 'pichla set'=last set, 'same weight'=inherit last weight). NEVER invent missing weight_kg or reps—return intent='clarification' instead.\nSTATIONS: ${stationList}\nCONTEXT: ${JSON.stringify(ctx)}\nReturn ONLY JSON: {"intent":"start_workout"|"log_set"|"update_last_set"|"undo_last_set"|"start_rest_timer"|"stop_rest_timer"|"next_exercise"|"skip_exercise"|"workout_status"|"finish_workout"|"clarification"|"unknown","workout_type":string|null,"station_id":string|null,"exercise":string|null,"sets":number|null,"weight_kg":number|null,"reps":number|null,"rpe":number|null,"duration_min":number|null,"calories":number|null,"rest_seconds":number|null,"response":string,"needs_clarification":boolean}`;
+      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b", response_format: { type: "json_object" }, reasoning_effort: "none", temperature: 0, max_tokens: 320, messages: [{ role: "system", content: sys }, { role: "user", content: transcript }] } });
+      const raw = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      const validIds = new Set(d.stations.map((s) => s.id));
+      let sid = validIds.has(raw.station_id) ? raw.station_id : null;
+      if (!sid && raw.exercise) {
+        const q = String(raw.exercise).toLowerCase();
+        const m = (activeStations.length ? activeStations : d.stations).find((s) => s.name.toLowerCase().includes(q) || q.includes(s.name.toLowerCase()));
+        if (m) sid = m.id;
+      }
+      if (raw.intent === "log_set") {
+        if (!sid && ctx.current_exercise_id && validIds.has(ctx.current_exercise_id)) sid = ctx.current_exercise_id;
+        if (!sid && ctx.last_entry?.station_id && validIds.has(ctx.last_entry.station_id)) sid = ctx.last_entry.station_id;
+        if (raw.weight_kg == null && ctx.last_entry?.weight != null) raw.weight_kg = ctx.last_entry.weight;
+      }
+      const action = {
+        intent: raw.intent || "unknown",
+        workout_type: raw.workout_type || null,
+        station_id: sid,
+        exercise: sid ? d.stations.find((s) => s.id === sid)?.name : (raw.exercise || null),
+        sets: raw.sets != null ? Math.max(1, Math.round(Number(raw.sets) || 1)) : 1,
+        weight_kg: raw.weight_kg != null ? Number(raw.weight_kg) : null,
+        reps: raw.reps != null ? Math.round(Number(raw.reps)) : null,
+        rpe: raw.rpe != null ? Number(raw.rpe) : null,
+        duration_min: raw.duration_min != null ? Number(raw.duration_min) : null,
+        calories: raw.calories != null ? Number(raw.calories) : null,
+        rest_seconds: raw.rest_seconds != null ? Math.max(5, Math.min(600, Math.round(Number(raw.rest_seconds)))) : null,
+        response: String(raw.response || "").slice(0, 200),
+        needs_clarification: Boolean(raw.needs_clarification),
+      };
+      if (action.intent === "log_set") {
+        const stObj = sid ? d.stations.find((s) => s.id === sid) : null;
+        if (!sid && !action.exercise) { action.intent = "clarification"; action.needs_clarification = true; action.response = "Which exercise should I log?"; }
+        else if (stObj?.mode === "cardio" && !action.duration_min) { action.intent = "clarification"; action.needs_clarification = true; action.response = "How many minutes of cardio?"; }
+        else if (!action.reps || action.reps <= 0) { action.intent = "clarification"; action.needs_clarification = true; action.response = "How many reps did you do?"; }
+        else if (action.weight_kg == null) { action.intent = "clarification"; action.needs_clarification = true; action.response = "What weight in kg?"; }
+      }
+      return jsonRes({ transcript, action });
+    }
     if (path === "/api/ai/voice-parse") {
       const list = d.stations.map((s) => `id="${s.id}" name="${s.name}" #${s.number} (${s.mode})`).join("; ");
       const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b", response_format: { type: "json_object" }, reasoning_effort: "none", temperature: 0, max_tokens: 300, messages: [{ role: "system", content: `Parse gym log to JSON {"station_id":string|null,"station_label":string,"mode":"strength"|"cardio","sets":int,"reps":int,"weight":number|null,"rpe":number|null,"ambiguous":boolean,"ambiguity_reason":string}. Stations: ${list}` }, { role: "user", content: body.text }] } });

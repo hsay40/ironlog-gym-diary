@@ -1112,6 +1112,7 @@ class DiaryHandler(BaseHTTPRequestHandler):
                 "/api/sessions/delete": self.handle_delete_session,
                 "/api/sessions/retroactive": self.handle_retroactive_session,
                 "/api/sessions/entry": self.handle_log_entry,
+                "/api/sessions/entry/update": self.handle_update_entry,
                 "/api/sessions/entry/delete": self.handle_delete_entry,
                 "/api/sessions/repeat-last": self.handle_repeat_last,
                 "/api/import/json": self.handle_import_json,
@@ -1121,9 +1122,10 @@ class DiaryHandler(BaseHTTPRequestHandler):
                 "/api/ai/settings": self.handle_ai_settings,
                 "/api/ai/test": self.handle_ai_test,
                 "/api/ai/cache/clear": self.handle_ai_cache_clear,
-                # Feature 1: Voice Logging (preview only, NEVER auto-saves!)
+                # Feature 1: Voice Logging & Conversational Voice Workout Agent
                 "/api/ai/voice-parse": self.handle_ai_voice_parse,
                 "/api/ai/quick-log": self.handle_ai_voice_parse,
+                "/api/ai/voice-agent": self.handle_ai_voice_agent,
                 # Feature 2: Optional Hindi/Hinglish progression explanation
                 "/api/ai/explain-progression": self.handle_ai_explain_progression,
                 # Feature 4: Unified Machine Library, Vision OCR, Tutorials, Translate, Bulbul TTS
@@ -1464,6 +1466,31 @@ class DiaryHandler(BaseHTTPRequestHandler):
         payload["logged_entry"] = entry
         self.send_json(payload)
 
+    def handle_update_entry(self) -> None:
+        body = self.read_json()
+        data = load_data()
+        sid = str(body.get("session_id") or "").strip()
+        eid = str(body.get("entry_id") or "").strip()
+        session = next((s for s in data["sessions"] if s.get("id") == sid), None) if sid else find_active_session(data)
+        if not session or not session.get("entries"):
+            raise ValueError("No logged set found to update.")
+        idx = next((i for i, e in enumerate(session["entries"]) if e.get("id") == eid), -1) if eid else len(session["entries"]) - 1
+        if idx < 0:
+            raise ValueError("Set not found.")
+        cur = dict(session["entries"][idx])
+        for k in ("sets", "reps", "weight", "additional_weight", "rpe", "duration_min", "calories"):
+            if k in body and body[k] is not None:
+                cur[k] = body[k]
+        station = find_station(data, cur.get("station_id", ""))
+        updated = enrich_entry(cur, station)
+        updated["id"] = cur["id"]
+        updated["logged_at"] = cur.get("logged_at") or now_iso()
+        session["entries"][idx] = updated
+        save_data(data)
+        payload = build_state_payload(data)
+        payload["updated_entry"] = updated
+        self.send_json(payload)
+
     def handle_delete_entry(self) -> None:
         body = self.read_json()
         sid = str(body.get("session_id") or "").strip()
@@ -1637,6 +1664,20 @@ class DiaryHandler(BaseHTTPRequestHandler):
         self.send_json(payload)
 
     # --- Feature 1: Smart Voice Workout Parsing (preview only!) ---
+
+    def handle_ai_voice_agent(self) -> None:
+        body = self.read_json()
+        data = load_data()
+        transcript = str(body.get("transcript") or body.get("text") or "").strip()
+        language = str(body.get("language") or data["profile"]["ai_settings"].get("preferred_language") or "en-IN")
+        context = body.get("context") if isinstance(body.get("context"), dict) else {}
+        res = SARVAM.run_voice_agent(
+            transcript=transcript,
+            stations=data.get("stations", []),
+            context=context,
+            language=language,
+        )
+        self.send_json(res)
 
     def handle_ai_voice_parse(self) -> None:
         body = self.read_json()

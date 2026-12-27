@@ -544,6 +544,134 @@ class SarvamService:
                 parsed["ambiguity_reason"] = parsed.get("ambiguity_reason") or "Missing cardio duration—please verify."
         return {"parsed": parsed, "transcript": transcript, "model": CHAT_MODEL}
 
+    # --- Conversational Voice Workout Agent (12 strict intents, hands-free loop) ---
+
+    def run_voice_agent(
+        self,
+        *,
+        transcript: str,
+        stations: list[dict[str, Any]],
+        context: dict[str, Any],
+        language: str = "en-IN",
+    ) -> dict[str, Any]:
+        clean = (transcript or "").strip()
+        if not clean:
+            raise SarvamServiceError("Transcript is empty.", status=400)
+        lang_cfg = LANGUAGE_CONFIG.get(language, LANGUAGE_CONFIG["en-IN"])
+        active_stations = [s for s in stations if not s.get("archived")] or stations
+        station_lines = "\n".join(
+            f'- id="{s["id"]}", name="{s["name"]}", num="{s.get("number","")}", mode="{s.get("mode","strength")}"'
+            for s in active_stations
+        ) or "(none)"
+        allowed_intents = {
+            "start_workout", "log_set", "update_last_set", "undo_last_set",
+            "start_rest_timer", "stop_rest_timer", "next_exercise", "skip_exercise",
+            "workout_status", "finish_workout", "clarification", "unknown",
+        }
+        system_prompt = (
+            "You are IronLog's hands-free conversational gym workout agent. "
+            "Understand natural English, Hindi, and Hinglish commands (including mixed English exercise names in Hindi sentences). "
+            f"{lang_cfg['instruction']} Keep spoken `response` VERY SHORT (max 14 words, natural for TTS in the gym).\n\n"
+            f"USER STATIONS:\n{station_lines}\n"
+            f"CURRENT SESSION CONTEXT:\n{json.dumps(context, ensure_ascii=False)}\n\n"
+            "Normalize spoken numbers/units: 'do minute'=120 sec, 'dedh minute'=90 sec, 'saath kilo'=60 kg, 'pichla set'=last set, 'agla set'=next set, 'same weight'=inherit last_entry weight.\n"
+            "Resolve follow-ups using CURRENT SESSION CONTEXT.\n"
+            "NEVER invent missing weight_kg or reps. If a required value is missing and cannot be inherited from context, return intent='clarification' and ask briefly.\n\n"
+            "Return ONLY a JSON object with this EXACT schema:\n"
+            "{\n"
+            '  "intent": "start_workout"|"log_set"|"update_last_set"|"undo_last_set"|"start_rest_timer"|"stop_rest_timer"|"next_exercise"|"skip_exercise"|"workout_status"|"finish_workout"|"clarification"|"unknown",\n'
+            '  "workout_type": string|null,\n'
+            '  "station_id": string|null,\n'
+            '  "exercise": string|null,\n'
+            '  "sets": int|null,\n'
+            '  "weight_kg": number|null,\n'
+            '  "reps": int|null,\n'
+            '  "rpe": number|null,\n'
+            '  "duration_min": number|null,\n'
+            '  "calories": number|null,\n'
+            '  "rest_seconds": int|null,\n'
+            '  "response": string,\n'
+            '  "needs_clarification": boolean\n'
+            "}"
+        )
+        client = self._client()
+        resp = self._call(
+            lambda: client.chat.completions_v2(
+                model=CHAT_MODEL,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": clean},
+                ],
+                response_format={"type": "json_object"},
+                reasoning_effort="none",
+                temperature=0.0,
+                max_tokens=320,
+            )
+        )
+        raw = extract_json_object(resp.choices[0].message.content or "{}")
+        intent = str(raw.get("intent") or "unknown").strip()
+        if intent not in allowed_intents:
+            intent = "unknown"
+
+        valid_map = {s["id"]: s for s in stations}
+        sid = raw.get("station_id")
+        if sid not in valid_map:
+            # Soft exact/substring fallback on exercise name
+            ex_q = str(raw.get("exercise") or "").strip().lower()
+            matched = next(
+                (s for s in active_stations if ex_q and (ex_q in s["name"].lower() or s["name"].lower() in ex_q)),
+                None,
+            )
+            sid = matched["id"] if matched else None
+
+        # Inherit last station/weight for contextual follow-ups when missing
+        last_entry = context.get("last_entry") if isinstance(context.get("last_entry"), dict) else None
+        if intent == "log_set":
+            if not sid and context.get("current_exercise_id") in valid_map:
+                sid = context["current_exercise_id"]
+            if not sid and last_entry and last_entry.get("station_id") in valid_map:
+                sid = last_entry["station_id"]
+            if raw.get("weight_kg") is None and last_entry and last_entry.get("weight") is not None:
+                raw["weight_kg"] = last_entry["weight"]
+
+        action = {
+            "intent": intent,
+            "workout_type": str(raw.get("workout_type") or "").strip() or None,
+            "station_id": sid,
+            "exercise": (valid_map[sid]["name"] if sid in valid_map else (str(raw.get("exercise") or "").strip() or None)),
+            "sets": max(1, safe_int(raw.get("sets"), 1)) if raw.get("sets") is not None else 1,
+            "weight_kg": float(raw["weight_kg"]) if raw.get("weight_kg") is not None else None,
+            "reps": int(raw["reps"]) if raw.get("reps") is not None else None,
+            "rpe": float(raw["rpe"]) if raw.get("rpe") is not None else None,
+            "duration_min": float(raw["duration_min"]) if raw.get("duration_min") is not None else None,
+            "calories": float(raw["calories"]) if raw.get("calories") is not None else None,
+            "rest_seconds": max(5, min(600, int(raw["rest_seconds"]))) if raw.get("rest_seconds") is not None else None,
+            "response": str(raw.get("response") or "").strip()[:200],
+            "needs_clarification": bool(raw.get("needs_clarification")),
+        }
+
+        # Guard: never invent missing strength metrics
+        if action["intent"] == "log_set":
+            if not action["station_id"] and not action["exercise"]:
+                action["intent"] = "clarification"
+                action["needs_clarification"] = True
+                action["response"] = "Which exercise should I log?"
+            elif action["station_id"] in valid_map and valid_map[action["station_id"]].get("mode") == "cardio":
+                if not action["duration_min"]:
+                    action["intent"] = "clarification"
+                    action["needs_clarification"] = True
+                    action["response"] = "How many minutes of cardio?"
+            elif action["reps"] is None or action["reps"] <= 0:
+                action["intent"] = "clarification"
+                action["needs_clarification"] = True
+                action["response"] = "How many reps did you do?"
+            elif action["weight_kg"] is None:
+                action["intent"] = "clarification"
+                action["needs_clarification"] = True
+                action["response"] = "What weight in kg?"
+
+        return {"transcript": clean, "action": action, "model": CHAT_MODEL}
+
     # --- Feature 2: Optional Hindi/Hinglish Progression Explanation ---
 
     def explain_progression(

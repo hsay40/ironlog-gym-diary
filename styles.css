@@ -1203,6 +1203,75 @@ table.data-table td { padding: 10px; border-bottom: 1px solid var(--border-soft)
 .mono { font-family: var(--mono); }
 .small { font-size: 12px; }
 
+/* ==================== CONVERSATIONAL VOICE WORKOUT AGENT ==================== */
+.voice-agent-dock {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #171e28 0%, #11161d 100%);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.22s var(--ease), box-shadow 0.22s var(--ease);
+}
+.voice-agent-dock[data-vstate="listening"] { border-color: rgba(240, 100, 73, 0.55); box-shadow: 0 0 0 3px rgba(240, 100, 73, 0.12), var(--shadow-card); }
+.voice-agent-dock[data-vstate="processing"] { border-color: rgba(244, 201, 93, 0.5); }
+.voice-agent-dock[data-vstate="speaking"] { border-color: rgba(111, 211, 181, 0.55); box-shadow: 0 0 0 3px rgba(111, 211, 181, 0.1), var(--shadow-card); }
+.voice-agent-dock[data-vstate="error"] { border-color: rgba(255, 98, 115, 0.55); }
+
+.va-mic-btn {
+  width: 58px;
+  height: 58px;
+  min-width: 58px;
+  min-height: 58px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--coral);
+  color: #fff;
+  font-size: 24px;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow-coral);
+  transition: transform 0.18s var(--ease), background 0.18s;
+}
+.va-mic-btn:hover { transform: scale(1.05); background: var(--coral-hover); }
+.voice-agent-dock[data-vstate="listening"] .va-mic-btn { animation: vaPulse 1.15s infinite; }
+.voice-agent-dock[data-vstate="processing"] .va-mic-btn { background: var(--amber); color: #16140c; }
+.voice-agent-dock[data-vstate="speaking"] .va-mic-btn { background: var(--forest-light); }
+.voice-agent-dock[data-vstate="error"] .va-mic-btn { background: var(--danger); }
+@keyframes vaPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(240, 100, 73, 0.55); }
+  50% { box-shadow: 0 0 0 12px rgba(240, 100, 73, 0); }
+}
+
+.va-body { flex: 1; min-width: 0; }
+.va-state-pill {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-soft);
+}
+.voice-agent-dock[data-vstate="listening"] .va-state-pill { background: var(--coral-soft); color: #ff9c88; }
+.voice-agent-dock[data-vstate="processing"] .va-state-pill { background: var(--amber-soft); color: var(--amber); }
+.voice-agent-dock[data-vstate="speaking"] .va-state-pill { background: rgba(111, 211, 181, 0.16); color: var(--mint); }
+.voice-agent-dock[data-vstate="error"] .va-state-pill { background: var(--danger-soft); color: #ff9aa6; }
+
+.va-transcript { font-size: 13.5px; color: var(--text-soft); margin-top: 5px; line-height: 1.35; overflow-wrap: anywhere; }
+.va-reply { font-size: 13px; font-weight: 600; color: var(--mint); margin-top: 3px; line-height: 1.35; }
+.va-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 580px) {
+  .voice-agent-dock { flex-wrap: wrap; }
+  .va-controls { width: 100%; justify-content: flex-end; }
+}
+
 /* ==================== MOBILE POLISH ==================== */
 @media (max-width: 580px) {
   .home-hero { padding: 24px 20px; border-radius: 24px; }

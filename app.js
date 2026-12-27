@@ -830,10 +830,24 @@ function startLiveTimers() {
     $("activePillMeta").textContent = `${fmtDur(sec)} · ${sess.total_sets} sets · ${fmtNum(sess.total_points)} pts`;
     $("sessionTimer").textContent = fmtDur(sec);
     $("sessionTimerLabel").textContent = sess.is_paused ? "Session Timer (Paused)" : "Session Timer";
-    if (sess.last_logged_at) {
-      $("restTimer").textContent = fmtDur(Math.max(0, Math.floor((Date.now() - new Date(sess.last_logged_at).getTime()) / 1000)));
+    if (restCountdownEndMs && restCountdownEndMs > Date.now()) {
+      const rem = Math.ceil((restCountdownEndMs - Date.now()) / 1000);
+      $("restTimer").textContent = fmtDur(rem);
+      if ($("restTimerLabel")) $("restTimerLabel").textContent = "Rest Countdown";
+      if ($("stopRestBtn")) $("stopRestBtn").style.display = "inline-flex";
     } else {
-      $("restTimer").textContent = "—";
+      if (restCountdownEndMs && restCountdownEndMs <= Date.now()) {
+        restCountdownEndMs = null;
+        if ($("stopRestBtn")) $("stopRestBtn").style.display = "none";
+        if (typeof speakAgent === "function") speakAgent("Rest complete. Ready for your next set.");
+        showToast("Rest timer complete!");
+      }
+      if ($("restTimerLabel")) $("restTimerLabel").textContent = "Rest";
+      if (sess.last_logged_at) {
+        $("restTimer").textContent = fmtDur(Math.max(0, Math.floor((Date.now() - new Date(sess.last_logged_at).getTime()) / 1000)));
+      } else {
+        $("restTimer").textContent = "—";
+      }
     }
   };
   tick();
@@ -2245,6 +2259,418 @@ $("copyShareBtn").addEventListener("click", async () => {
   if (!lastShareBlob || !navigator.clipboard || typeof ClipboardItem === "undefined") { showToast("Use Download instead.", true); return; }
   try { await navigator.clipboard.write([new ClipboardItem({ "image/png": lastShareBlob })]); showToast("Copied!"); } catch (_) { showToast("Copy failed.", true); }
 });
+
+// ---------------------------------------------------------------------------
+// Conversational Voice Workout Agent (Saaras STT -> Sarvam 105B -> State -> Bulbul TTS)
+// ---------------------------------------------------------------------------
+let restCountdownEndMs = null;
+let vaState = "idle"; // idle | listening | processing | speaking | error
+let vaMuted = false;
+let vaRecorder = null;
+let vaStream = null;
+let vaChunks = [];
+let vaAbort = null;
+let vaWorkoutType = null;
+let vaCurrentStationId = null;
+let vaSkippedIds = new Set();
+let vaLastUndo = null;
+let vaLastTranscriptKey = "";
+let vaLastTranscriptTs = 0;
+
+if ($("stopRestBtn")) {
+  $("stopRestBtn").addEventListener("click", () => {
+    restCountdownEndMs = null;
+    $("stopRestBtn").style.display = "none";
+    showToast("Rest timer stopped");
+  });
+}
+
+function setVoiceState(nextState, transcript = null, reply = null) {
+  vaState = nextState;
+  const dock = $("voiceAgentDock");
+  if (!dock) return;
+  dock.dataset.vstate = nextState;
+  const labels = { idle: "Idle", listening: "Listening…", processing: "Processing…", speaking: "Speaking…", error: "Error" };
+  if ($("vaStatePill")) $("vaStatePill").textContent = labels[nextState] || nextState;
+  if ($("vaMicIco")) $("vaMicIco").textContent = nextState === "listening" ? "⏹" : nextState === "processing" ? "⏳" : nextState === "speaking" ? "🔊" : "🎙️";
+  if ($("vaCancelBtn")) $("vaCancelBtn").style.display = (nextState === "listening" || nextState === "processing" || nextState === "speaking") ? "inline-flex" : "none";
+  if (transcript !== null && $("vaTranscript")) $("vaTranscript").textContent = transcript;
+  if (reply !== null && $("vaReply")) $("vaReply").textContent = reply;
+  updateVaContextChip();
+}
+
+function updateVaContextChip() {
+  const chip = $("vaContextChip");
+  if (!chip) return;
+  const sess = state?.active_session;
+  if (!sess) {
+    chip.textContent = 'Say "Start my pull workout"';
+    return;
+  }
+  const curSt = state.stations.find((s) => s.id === vaCurrentStationId);
+  const parts = [];
+  if (vaWorkoutType) parts.push(`${vaWorkoutType.toUpperCase()}`);
+  if (curSt) parts.push(curSt.name);
+  parts.push(`${sess.total_sets || 0} sets`);
+  chip.textContent = parts.join(" · ");
+}
+
+function buildAgentContext() {
+  const sess = state?.active_session;
+  const activeStations = (state?.stations || []).filter((s) => !s.archived);
+  const entries = sess?.entries || [];
+  const last = entries.length ? entries[entries.length - 1] : null;
+  const touched = [...new Set(entries.map((e) => e.station_id))];
+  const remaining = activeStations.filter((s) => !touched.includes(s.id) && !vaSkippedIds.has(s.id)).map((s) => s.name);
+  const remRest = restCountdownEndMs && restCountdownEndMs > Date.now() ? Math.ceil((restCountdownEndMs - Date.now()) / 1000) : 0;
+  return {
+    active_workout: Boolean(sess),
+    workout_type: vaWorkoutType,
+    current_exercise_id: vaCurrentStationId || last?.station_id || null,
+    current_exercise_name: state?.stations?.find((s) => s.id === (vaCurrentStationId || last?.station_id))?.name || null,
+    last_entry: last ? { station_id: last.station_id, station_name: last.station_name, weight: last.weight, reps: last.reps, sets: last.sets, mode: last.mode } : null,
+    total_sets: sess?.total_sets || 0,
+    completed_exercises: touched.map((id) => state?.stations?.find((s) => s.id === id)?.name).filter(Boolean),
+    remaining_exercises: remaining.slice(0, 8),
+    rest_timer_remaining_sec: remRest,
+  };
+}
+
+function stopAgentSpeech() {
+  const p = $("ttsPlayer");
+  if (p) { p.pause(); p.currentTime = 0; }
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+}
+
+async function speakAgent(text) {
+  const clean = String(text || "").trim();
+  if (!clean) { setVoiceState("idle"); return; }
+  if (vaMuted) { setVoiceState("idle", null, clean); return; }
+  stopAgentSpeech();
+  setVoiceState("speaking", null, clean);
+  const lang = state?.ai?.preferred_language || state?.profile?.ai_settings?.preferred_language || "en-IN";
+  try {
+    const res = await api("/api/tts", { text: clean, language: lang });
+    if (res && res.audio) {
+      const p = $("ttsPlayer");
+      p.src = `data:${res.mime || "audio/mpeg"};base64,${res.audio}`;
+      await new Promise((resolve) => {
+        p.onended = resolve;
+        p.onerror = resolve;
+        p.play().catch(resolve);
+      });
+      if (vaState === "speaking") setVoiceState("idle");
+      return;
+    }
+  } catch (_) { /* fall back to browser TTS */ }
+  try {
+    if ("speechSynthesis" in window) {
+      await new Promise((resolve) => {
+        const u = new SpeechSynthesisUtterance(clean);
+        u.lang = lang === "hi-IN" ? "hi-IN" : "en-IN";
+        u.onend = resolve;
+        u.onerror = resolve;
+        window.speechSynthesis.speak(u);
+      });
+    }
+  } catch (_) {}
+  if (vaState === "speaking") setVoiceState("idle");
+}
+
+function pickNextStation(skipCurrent = false) {
+  const activeStations = (state?.stations || []).filter((s) => !s.archived && !vaSkippedIds.has(s.id));
+  if (!activeStations.length) return null;
+  if (!vaCurrentStationId) return activeStations[0];
+  const idx = activeStations.findIndex((s) => s.id === vaCurrentStationId);
+  if (skipCurrent) vaSkippedIds.add(vaCurrentStationId);
+  const pool = (state?.stations || []).filter((s) => !s.archived && !vaSkippedIds.has(s.id));
+  if (!pool.length) return null;
+  return pool[(idx + 1) % pool.length];
+}
+
+async function executeAgentAction(action) {
+  const intent = action.intent;
+  let spoken = action.response || "";
+
+  if (intent === "start_workout") {
+    if (action.workout_type) vaWorkoutType = action.workout_type;
+    if (!state.active_session) {
+      const res = await api("/api/sessions/start", {});
+      render(res);
+    }
+    vaSkippedIds.clear();
+    if (!spoken) spoken = vaWorkoutType ? `Started your ${vaWorkoutType} workout. Ready for your first set.` : "Workout started. Ready when you are.";
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "log_set") {
+    if (!state.active_session) {
+      render(await api("/api/sessions/start", {}));
+    }
+    const st = state.stations.find((s) => s.id === action.station_id);
+    if (!st) {
+      spoken = action.response || "I couldn't find that station. Please add it or pick one.";
+      await speakAgent(spoken);
+      return;
+    }
+    vaCurrentStationId = st.id;
+    const body = { station_id: st.id };
+    if (st.mode === "cardio") {
+      body.duration_min = action.duration_min || 10;
+      body.calories = action.calories || 0;
+    } else {
+      body.sets = action.sets || 1;
+      body.reps = action.reps;
+      body.weight = action.weight_kg;
+      if (action.rpe) body.rpe = action.rpe;
+    }
+    const res = await api("/api/sessions/entry", body);
+    render(res);
+    const e = res.logged_entry;
+    vaLastUndo = { type: "delete_entry", sessionId: res.active_session.id, entryId: e.id };
+    if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "inline-flex";
+    if (!spoken) spoken = st.mode === "cardio" ? `Logged ${e.duration_min} minutes on ${e.station_name}.` : `Logged ${e.station_name}, ${e.weight} kg, ${e.reps} reps.`;
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "update_last_set") {
+    const sess = state.active_session;
+    if (!sess || !sess.entries?.length) {
+      await speakAgent("No logged set to update yet.");
+      return;
+    }
+    const prev = { ...sess.entries[sess.entries.length - 1] };
+    const patch = { session_id: sess.id, entry_id: prev.id };
+    if (action.weight_kg !== null && action.weight_kg !== undefined) patch.weight = action.weight_kg;
+    if (action.reps !== null && action.reps !== undefined) patch.reps = action.reps;
+    if (action.rpe !== null && action.rpe !== undefined) patch.rpe = action.rpe;
+    if (action.duration_min !== null && action.duration_min !== undefined) patch.duration_min = action.duration_min;
+    const res = await api("/api/sessions/entry/update", patch);
+    render(res);
+    vaLastUndo = { type: "restore_entry", sessionId: sess.id, entryId: prev.id, snapshot: prev };
+    if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "inline-flex";
+    const u = res.updated_entry;
+    if (!spoken) spoken = `Updated last set to ${u.weight} kg, ${u.reps} reps.`;
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "undo_last_set") {
+    const sess = state.active_session;
+    if (!sess || !sess.entries?.length) {
+      await speakAgent("Nothing to undo.");
+      return;
+    }
+    const last = sess.entries[sess.entries.length - 1];
+    const res = await api("/api/sessions/entry/delete", { session_id: sess.id, entry_id: last.id });
+    render(res);
+    vaLastUndo = null;
+    if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "none";
+    if (!spoken) spoken = `Removed last ${last.station_name} set.`;
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "start_rest_timer") {
+    const sec = Math.max(5, Math.min(600, action.rest_seconds || 90));
+    restCountdownEndMs = Date.now() + sec * 1000;
+    if ($("stopRestBtn")) $("stopRestBtn").style.display = "inline-flex";
+    if (!spoken) spoken = `Rest timer running for ${sec} seconds.`;
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "stop_rest_timer") {
+    restCountdownEndMs = null;
+    if ($("stopRestBtn")) $("stopRestBtn").style.display = "none";
+    if (!spoken) spoken = "Rest timer stopped.";
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "next_exercise" || intent === "skip_exercise") {
+    const nxt = pickNextStation(intent === "skip_exercise");
+    if (nxt) {
+      vaCurrentStationId = nxt.id;
+      const el = document.querySelector(`[data-logst="${CSS.escape(nxt.id)}"]`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (!spoken) spoken = `Moving to ${nxt.name}.`;
+    } else {
+      spoken = "No more stations left in this session.";
+    }
+    showToast(spoken);
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "workout_status") {
+    const sess = state.active_session;
+    if (!sess) {
+      spoken = "No workout is active right now.";
+    } else if (!spoken) {
+      const mins = Math.max(1, Math.round(getClientSessionSec(sess) / 60));
+      spoken = `You have logged ${sess.total_sets} sets across ${sess.exercise_count} stations in ${mins} minutes.`;
+    }
+    await speakAgent(spoken);
+    return;
+  }
+
+  if (intent === "finish_workout") {
+    const sess = state.active_session;
+    if (!sess) {
+      await speakAgent("No active workout to finish.");
+      return;
+    }
+    if (!sess.entries?.length) {
+      await speakAgent("Log at least one set before finishing, or tap Discard.");
+      return;
+    }
+    const res = await api("/api/sessions/end", {});
+    render(res);
+    showSummaryModal(res.summary);
+    restCountdownEndMs = null;
+    vaWorkoutType = null;
+    vaCurrentStationId = null;
+    vaSkippedIds.clear();
+    vaLastUndo = null;
+    if ($("vaUndoBtn")) $("vaUndoBtn").style.display = "none";
+    const s = res.summary;
+    const recap = spoken || `Workout complete! ${s.total_sets} sets, ${s.exercise_count} stations, ${Math.round(s.duration_sec / 60)} minutes.`;
+    showToast("Workout completed!");
+    await speakAgent(recap);
+    return;
+  }
+
+  // clarification | unknown
+  await speakAgent(spoken || "Sorry, I didn't catch that. Try saying log bench press 60 kg 10 reps.");
+}
+
+async function processAgentTranscript(transcript) {
+  const clean = String(transcript || "").trim();
+  if (!clean) { setVoiceState("idle"); return; }
+  // Duplicate-transcript guard (4-second window)
+  const key = clean.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (key && key === vaLastTranscriptKey && Date.now() - vaLastTranscriptTs < 4000) {
+    setVoiceState("idle", `"${clean}"`, "Ignored duplicate command.");
+    return;
+  }
+  vaLastTranscriptKey = key;
+  vaLastTranscriptTs = Date.now();
+
+  setVoiceState("processing", `"${clean}"`, "Understanding command…");
+  if (vaAbort) vaAbort.abort();
+  vaAbort = new AbortController();
+  const lang = state?.ai?.preferred_language || state?.profile?.ai_settings?.preferred_language || "en-IN";
+  try {
+    const res = await api("/api/ai/voice-agent", { transcript: clean, language: lang, context: buildAgentContext() }, { signal: vaAbort.signal });
+    await executeAgentAction(res.action);
+  } catch (err) {
+    if (err.name === "AbortError") { setVoiceState("idle"); return; }
+    setVoiceState("error", `"${clean}"`, err.message || "Voice agent error");
+    showToast(err.message || "Voice agent error", true);
+  } finally {
+    vaAbort = null;
+  }
+}
+
+async function stopAgentRecording(cancel = false) {
+  if (vaRecorder && vaRecorder.state === "recording") {
+    if (cancel) vaChunks = [];
+    vaRecorder.stop();
+  }
+  if (vaStream) { vaStream.getTracks().forEach((t) => t.stop()); vaStream = null; }
+  if (cancel) {
+    stopAgentSpeech();
+    if (vaAbort) vaAbort.abort();
+    setVoiceState("idle", "Cancelled.", "");
+  }
+}
+
+if ($("vaMicBtn")) {
+  $("vaMicBtn").addEventListener("click", async () => {
+    // Echo guard: stop speaking instead of recording own output
+    if (vaState === "speaking") {
+      stopAgentSpeech();
+      setVoiceState("idle");
+      return;
+    }
+    if (vaState === "listening") {
+      stopAgentRecording(false);
+      return;
+    }
+    if (vaState === "processing") return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setVoiceState("error", "Microphone not supported in this browser.", "Use manual logging below.");
+      return;
+    }
+    try {
+      stopAgentSpeech();
+      vaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      vaChunks = [];
+      vaRecorder = new MediaRecorder(vaStream);
+      vaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) vaChunks.push(ev.data); };
+      vaRecorder.onstop = async () => {
+        const blobs = vaChunks.slice();
+        vaChunks = [];
+        if (!blobs.length) { if (vaState === "listening") setVoiceState("idle"); return; }
+        setVoiceState("processing", "Transcribing with Sarvam Saaras…", "");
+        try {
+          const audioBlob = new Blob(blobs, { type: vaRecorder.mimeType || "audio/webm" });
+          const fd = new FormData();
+          fd.append("audio", audioBlob, "command.webm");
+          const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Transcription failed");
+          await processAgentTranscript(data.transcript);
+        } catch (err) {
+          setVoiceState("error", "Could not transcribe audio.", err.message);
+          showToast(err.message, true);
+        }
+      };
+      vaRecorder.start();
+      setVoiceState("listening", "Listening… tap mic again when done.", "");
+    } catch (err) {
+      setVoiceState("error", "Microphone access denied.", "Allow mic permission or log manually.");
+      showToast("Microphone permission denied.", true);
+    }
+  });
+}
+if ($("vaMuteBtn")) {
+  $("vaMuteBtn").addEventListener("click", () => {
+    vaMuted = !vaMuted;
+    $("vaMuteBtn").textContent = vaMuted ? "🔇" : "🔊";
+    if (vaMuted) stopAgentSpeech();
+    showToast(vaMuted ? "Voice replies muted" : "Voice replies unmuted");
+  });
+}
+if ($("vaCancelBtn")) {
+  $("vaCancelBtn").addEventListener("click", () => stopAgentRecording(true));
+}
+if ($("vaUndoBtn")) {
+  $("vaUndoBtn").addEventListener("click", async () => {
+    if (!vaLastUndo) return;
+    try {
+      if (vaLastUndo.type === "delete_entry") {
+        render(await api("/api/sessions/entry/delete", { session_id: vaLastUndo.sessionId, entry_id: vaLastUndo.entryId }));
+      } else if (vaLastUndo.type === "restore_entry" && vaLastUndo.snapshot) {
+        const snap = vaLastUndo.snapshot;
+        render(await api("/api/sessions/entry/update", { session_id: vaLastUndo.sessionId, entry_id: vaLastUndo.entryId, sets: snap.sets, reps: snap.reps, weight: snap.weight, additional_weight: snap.additional_weight, rpe: snap.rpe, duration_min: snap.duration_min, calories: snap.calories }));
+      }
+      vaLastUndo = null;
+      $("vaUndoBtn").style.display = "none";
+      setVoiceState("idle", null, "Last voice action undone.");
+      showToast("Undone!");
+    } catch (err) { showToast(err.message, true); }
+  });
+}
 
 // Boot
 updateCalc();
