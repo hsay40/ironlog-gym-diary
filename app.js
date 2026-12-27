@@ -2593,6 +2593,49 @@ function buildAgentContext() {
   };
 }
 
+// Pre-cached instant IndexedDB audio store for Bulbul TTS (0ms replay, works offline!)
+const TTS_CACHE_DB = "ironlog_tts_cache_v1";
+const TTS_CACHE_STORE = "clips";
+function openTtsCacheDb() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) return reject(new Error("No IndexedDB"));
+    const req = indexedDB.open(TTS_CACHE_DB, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(TTS_CACHE_STORE)) req.result.createObjectStore(TTS_CACHE_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function getCachedTtsBlob(key) {
+  try {
+    const db = await openTtsCacheDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(TTS_CACHE_STORE, "readonly");
+      const r = tx.objectStore(TTS_CACHE_STORE).get(key);
+      r.onsuccess = () => resolve(r.result || null);
+      r.onerror = () => resolve(null);
+    });
+  } catch (_) { return null; }
+}
+async function putCachedTtsBlob(key, blob) {
+  try {
+    const db = await openTtsCacheDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction(TTS_CACHE_STORE, "readwrite");
+      tx.objectStore(TTS_CACHE_STORE).put(blob, key);
+      tx.oncomplete = resolve;
+      tx.onerror = resolve;
+    });
+  } catch (_) {}
+}
+function b64ToBlob(b64, mime = "audio/mpeg") {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
 function stopAgentSpeech() {
   const p = $("ttsPlayer");
   if (p) { p.pause(); p.currentTime = 0; }
@@ -2607,11 +2650,36 @@ async function speakAgent(text) {
   stopAgentSpeech();
   setVoiceState("speaking", null, clean);
   const lang = state?.ai?.preferred_language || state?.profile?.ai_settings?.preferred_language || "en-IN";
+  const cacheable = clean.length <= 160;
+  const cacheKey = `${lang}:${clean.toLowerCase()}`;
+  const p = $("ttsPlayer");
+
+  // 1. Instant IndexedDB cache hit (0ms latency, zero API call, works offline!)
+  if (cacheable) {
+    const cachedBlob = await getCachedTtsBlob(cacheKey);
+    if (cachedBlob) {
+      const objUrl = URL.createObjectURL(cachedBlob);
+      p.src = objUrl;
+      await new Promise((resolve) => {
+        p.onended = resolve;
+        p.onerror = resolve;
+        p.play().catch(resolve);
+      });
+      URL.revokeObjectURL(objUrl);
+      if (vaState === "speaking") setVoiceState("idle");
+      return;
+    }
+  }
+
+  // 2. Fetch from Sarvam Bulbul TTS & cache locally for next time
   try {
     const res = await api("/api/tts", { text: clean, language: lang });
     if (res && res.audio) {
-      const p = $("ttsPlayer");
-      p.src = `data:${res.mime || "audio/mpeg"};base64,${res.audio}`;
+      const mime = res.mime || "audio/mpeg";
+      if (cacheable) {
+        try { await putCachedTtsBlob(cacheKey, b64ToBlob(res.audio, mime)); } catch (_) {}
+      }
+      p.src = `data:${mime};base64,${res.audio}`;
       await new Promise((resolve) => {
         p.onended = resolve;
         p.onerror = resolve;
