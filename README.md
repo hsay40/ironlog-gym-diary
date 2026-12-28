@@ -1,22 +1,22 @@
 # IronLog — Hit the Gym
 
 > **A multilingual, local-first AI gym training diary that listens, learns, and coaches.**  
-> Built for the **Sarvam AI Hackathon — Resolution 02: Hit the Gym**
+> Built for the **Sarvam AI Hackathon — Resolution 02: Hit the Gym** · *Vercel Edition*
 
 ![IronLog](ronnie.png)
 
 ## Problem Statement
 **Resolution 02 — Hit the Gym:** Build a fitness or health habit app.
 
-Most gym trackers either lock basic progress charts behind subscriptions, force account creation, or break the moment you lose signal inside a basement gym. And typing weights with chalky hands slows down every workout.
+Most gym trackers lock progress charts behind subscriptions, force account sign-ups, or stop working inside basement gyms with weak signal. Typing weights mid-workout with chalky hands slows every session down.
 
-**IronLog** solves this with a single-user, offline-first gym diary paired with **Ronnie** — a hands-free conversational fitness trainer powered by **Sarvam AI** that understands English, Hindi, Hinglish, and 9 more Indian languages.
+**IronLog** is a single-user, offline-first gym training diary powered by **Sarvam AI**, featuring **Ronnie** — a hands-free conversational trainer that understands English, Hindi, Hinglish, and 9 more Indian languages.
 
 ---
 
 ## Sarvam AI Integration (5 APIs)
 
-All AI requests flow through one centralized service layer (`sarvam_service.py` locally, `netlify/functions/sarvam.mjs` on Netlify). Core logging, charts, timers, and cached audio work **100% offline** with zero API key.
+All AI requests flow through one zero-dependency Vercel Edge Function (`api/sarvam.js`). Core logging, charts, timers, and cached audio work **100% offline** with zero API key.
 
 | Sarvam Product | Model | Role in IronLog |
 | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ Mic Tap
 - Unlimited custom stations, `#number`, Strength/Cardio mode, Primary/Secondary muscle chips, **`✨ Auto-Detect`** from photo, and archive/restore.
 
 ### 5. Analytics & Insights (`Overview | PRs | Muscles | Station | 1RM`)
-- **Transparent formulas (deterministic local JS/Python):**
+- **Transparent deterministic formulas:**
   - Epley 1RM: `Weight × (1 + Reps / 30)` (`= Weight` when `Reps == 1`, includes additional weight)
   - Strength Points: `Sets × Total Weight × (1 + Reps / 30)`
   - Strength kcal estimate: `MET × 3.5 × weight_kg / 200 × duration_min`
@@ -94,26 +94,11 @@ English (`en-IN`), Hinglish (`enhi`), Hindi (`hi-IN`), Bengali (`bn-IN`), Gujara
 
 ---
 
-## Quick Start
-
-### Option A: Run Locally (Python + Sarvam SDK)
-```bash
-pip install -r requirements.txt
-```
-Create a `.env` file in the project root:
-```env
-SARVAM_API_KEY=your_sarvam_api_key_here
-```
-Start the server:
-```bash
-python app.py
-```
-Open `http://127.0.0.1:8000`.
-
-### Option B: Deploy to Netlify (Zero Extra Dependencies)
-1. Push this repo to GitHub and import into **Netlify**.
-2. In **Site Configuration → Environment Variables**, add `SARVAM_API_KEY` (Functions/Runtime scope).
-3. Deploy — `netlify/functions/sarvam.mjs` proxies Sarvam securely with zero npm dependencies.
+## Deploy to Vercel (Zero Dependencies)
+1. Import this repository in **Vercel** (`Framework Preset: Other`, Build Command: *empty*, Output Directory: `.`).
+2. Add your Sarvam API key either:
+   - **Server-side (recommended):** Project → **Settings → Environment Variables** → `SARVAM_API_KEY` (Production), then Redeploy.
+   - **Or directly in the app:** Top-right **`⚙️` Settings → Sarvam AI Settings** (stored locally in your browser via `localStorage`, sent via `x-sarvam-key`).
 
 ---
 
@@ -131,16 +116,15 @@ Open `http://127.0.0.1:8000`.
 
 ## Project Structure
 ```
-index.html                  # App shell, 4 tabs, modals, floating Ronnie FAB
-styles.css                  # Dark editorial-athletic design system
-app.js                      # UI, charts, Ronnie voice agent, TTS cache, sanity checks
-local_adapter.js            # Browser localStorage + IndexedDB adapter for static hosting
-app.py                      # Local Python ThreadingHTTPServer backend
-sarvam_service.py           # Centralized Sarvam AI service layer (Python)
-fitness_engine.py           # Deterministic 1RM, volume, heatmap, progression & kcal math
-netlify/functions/sarvam.mjs # Netlify serverless Sarvam proxy (zero npm deps)
-stations/*.jpg              # 10 optimized offline gym machine photos
-ronnie.png                  # Optimized Ronnie mascot avatar
+index.html        # App shell, 4 tabs, modals, floating Ronnie FAB
+styles.css        # Dark editorial-athletic design system
+app.js            # UI, charts, Ronnie voice agent, TTS cache, sanity checks
+local_adapter.js  # Browser localStorage + IndexedDB adapter (calls /api/sarvam)
+api/sarvam.js     # Vercel Edge Function Sarvam proxy (zero npm deps)
+stations/*.jpg    # 10 optimized offline gym machine photos
+ronnie.png        # Optimized Ronnie mascot avatar
+vercel.json       # Clean URLs & security headers
+package.json      # ESM metadata (zero dependencies)
 ```
 
 ## Media Attribution

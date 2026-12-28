@@ -1,12 +1,19 @@
-// Netlify Serverless Function: Centralized Sarvam AI Proxy (zero npm dependencies).
-// Uses SARVAM_API_KEY from Netlify Environment Variables (or optional x-sarvam-key header).
+// Vercel Edge Function: Centralized Sarvam AI Proxy (zero npm dependencies).
+// Uses SARVAM_API_KEY from Vercel Environment Variables (or optional x-sarvam-key header).
+
+export const config = {
+  runtime: "edge",
+};
 
 const BASE_URL = "https://api.sarvam.ai";
 
 function jsonResp(status, body) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -20,7 +27,9 @@ export default async function handler(req) {
 
   const apiKey = (req.headers.get("x-sarvam-key") || process.env.SARVAM_API_KEY || "").trim();
   if (!apiKey) {
-    return jsonResp(400, { error: "No Sarvam API key configured. Set SARVAM_API_KEY in Netlify or in AI Settings." });
+    return jsonResp(400, {
+      error: "No Sarvam API key configured. Set SARVAM_API_KEY in Vercel Environment Variables or in AI Settings.",
+    });
   }
 
   const contentType = req.headers.get("content-type") || "";
@@ -44,6 +53,8 @@ export default async function handler(req) {
       } else if (rawName.toLowerCase().includes("mp3") || rawType.includes("mpeg")) {
         codec = "mp3"; ext = "mp3";
       }
+
+      // Normalize MIME type (strip ";codecs=opus" which some multipart validators reject)
       const cleanMime = rawType.split(";")[0].trim() || `audio/${ext}`;
       const cleanFile = new Blob([await audio.arrayBuffer()], { type: cleanMime });
 

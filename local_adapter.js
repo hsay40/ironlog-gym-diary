@@ -315,7 +315,8 @@
     });
     const tot = round2(sp + cp);
     const spct = tot > 0 ? round2((sp / tot) * 100) : 0;
-    const dur = s.is_active ? Math.min(14400, Math.max(0, Math.floor((Date.now() - new Date(s.started_at).getTime()) / 1000) - (s.paused_sec || 0))) : Math.min(14400, s.duration_sec || 0);
+    const endRefMs = (s.is_paused && s.paused_at) ? new Date(s.paused_at).getTime() : Date.now();
+    const dur = s.is_active ? Math.min(14400, Math.max(0, Math.floor((endRefMs - new Date(s.started_at).getTime()) / 1000) - (s.paused_sec || 0))) : Math.min(14400, s.duration_sec || 0);
     return { ...s, duration_sec: dur, total_points: tot, strength_points: round2(sp), cardio_points: round2(cp), strength_pct: spct, cardio_pct: round2(100 - spct), exercise_count: sids.size || entries.length, entry_count: entries.length, total_sets: sets, total_volume: round2(vol), last_logged_at: entries.length ? entries[entries.length - 1].logged_at : "" };
   }
 
@@ -460,7 +461,7 @@
         enabled: aiSet.enabled !== false,
         configured: hasLocalKey,
         ready: aiSet.enabled !== false,
-        key_source: hasLocalKey ? "settings" : "none_local (or Netlify env)",
+        key_source: hasLocalKey ? "settings" : "none_local (or Vercel env)",
         key_masked: hasLocalKey ? "••••" + aiSet.api_key.trim().slice(-4) : "",
         preferred_language: aiSet.preferred_language || "en-IN",
         preferred_voice: aiSet.preferred_voice || "ashwin_en_sports_energetic",
@@ -510,7 +511,7 @@
     const headers = {};
     if (d.profile.ai_settings.api_key) headers["x-sarvam-key"] = d.profile.ai_settings.api_key;
     if (!isForm) headers["Content-Type"] = "application/json";
-    const res = await ORIG_FETCH("/.netlify/functions/sarvam", { method: "POST", headers, body: isForm ? payloadOrForm : JSON.stringify(payloadOrForm) });
+    const res = await ORIG_FETCH("/api/sarvam", { method: "POST", headers, body: isForm ? payloadOrForm : JSON.stringify(payloadOrForm) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Sarvam AI request failed");
     return data;
@@ -581,7 +582,7 @@
     if (path === "/api/sessions/start") { if (!d.sessions.some((s) => s.is_active)) { d.sessions.push({ id: uid(), date: todayIso(), started_at: nowIso(), updatedAt: nowIso(), is_active: true, is_paused: false, paused_sec: 0, entries: [] }); saveData(d); } return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/pause") { const s = d.sessions.find((x) => x.is_active); if (s && !s.is_paused) { s.is_paused = true; s.paused_at = nowIso(); saveData(d); } return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/resume") { const s = d.sessions.find((x) => x.is_active); if (s && s.is_paused) { s.paused_sec += Math.max(0, Math.floor((Date.now() - new Date(s.paused_at).getTime()) / 1000)); s.is_paused = false; s.paused_at = null; saveData(d); } return jsonRes(await buildState(d)); }
-    if (path === "/api/sessions/end") { const s = d.sessions.find((x) => x.is_active); if (!s || !s.entries.length) return jsonRes({ error: "Log at least one exercise first." }, 400); const sum = summarizeSession(s); s.duration_sec = sum.duration_sec; s.is_active = false; s.ended_at = nowIso(); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), summary: summarizeSession(s) }); }
+    if (path === "/api/sessions/end") { const s = d.sessions.find((x) => x.is_active); if (!s || !s.entries.length) return jsonRes({ error: "Log at least one exercise first." }, 400); const sum = summarizeSession(s); s.duration_sec = sum.duration_sec; s.is_active = false; s.is_paused = false; s.paused_at = null; s.ended_at = nowIso(); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), summary: summarizeSession(s) }); }
     if (path === "/api/sessions/discard") { d.sessions = d.sessions.filter((s) => !s.is_active); saveData(d); return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/delete") { d.sessions = d.sessions.filter((s) => s.id !== body.id); saveData(d); return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/entry") {

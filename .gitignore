@@ -1,4 +1,6 @@
 .env
+.env.local
+.vercel
+node_modules
 data.json
 uploads/
-__pycache__/

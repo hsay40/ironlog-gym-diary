@@ -1,0 +1,7 @@
+{
+  "name": "ironlog-gym-diary",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal, local-first gym training diary with optional Sarvam AI (Vercel deployable)"
+}
