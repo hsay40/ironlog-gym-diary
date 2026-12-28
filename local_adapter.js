@@ -322,7 +322,7 @@
     const delta = first > 0 ? round2(((last - first) / first) * 100) : 0;
     const spread = Math.max(...recent.map((r) => r.metric)) > 0 ? ((Math.max(...recent.map((r) => r.metric)) - Math.min(...recent.map((r) => r.metric))) / Math.max(...recent.map((r) => r.metric))) * 100 : 0;
     let status = "Stable", reason = `Holding steady (${delta >= 0 ? "+" : ""}${delta}%).`;
-    if (rows.length >= 3 && ((rows[rows.length - 1].metric - rows[rows.length - 3].metric) / (rows[rows.length - 3].metric || 1)) * 100 <= -3) { status = "Recent Decline"; reason = "Down over last 3 sessions."; }
+    if ((rows.length >= 3 && ((rows[rows.length - 1].metric - rows[rows.length - 3].metric) / (rows[rows.length - 3].metric || 1)) * 100 <= -3) || delta <= -5) { status = "Recent Decline"; reason = `Down ${delta}% across recent sessions.`; }
     else if (delta >= 2 || (last >= pr && last > rows[rows.length - 2].metric)) { status = "Improving"; reason = `Up ${delta}% across last ${recent.length} sessions.`; }
     else if (rows.length >= 3 && spread < 2) { status = "Potential Plateau"; reason = `Flat spread across ${recent.length} sessions.`; }
     const l = rows[rows.length - 1], inc = st.weight_increment || 2.5;
@@ -538,9 +538,13 @@
         if (fields.photo instanceof File && fields.photo.size) photoBlob = fields.photo;
       }
       if (path.endsWith("create")) {
+        const cleanName = String(fields.name || "").trim();
+        if (!cleanName) return jsonRes({ error: "Station name is required." }, 400);
+        const dup = d.stations.find((x) => !x.archived && x.name.toLowerCase() === cleanName.toLowerCase());
+        if (dup && !fields.allow_duplicate) return jsonRes({ error: `A station named "${dup.name}" already exists.` }, 409);
         const id = uid();
         const photoKey = photoBlob ? await idbPut(`station:${id}`, photoBlob) : null;
-        const st = { id, name: String(fields.name || "").trim(), number: String(fields.number || "").replace(/^#/, ""), mode: fields.mode || "strength", weight_increment: clampNum(fields.weight_increment, 0.25, 50, 2.5), primary_muscles: String(fields.primary_muscles || "").split(",").filter(Boolean), secondary_muscles: String(fields.secondary_muscles || "").split(",").filter(Boolean), photo_idb: photoKey, archived: false, created_at: nowIso(), updatedAt: nowIso() };
+        const st = { id, name: cleanName, number: String(fields.number || "").replace(/^#/, ""), mode: fields.mode || "strength", weight_increment: clampNum(fields.weight_increment, 0.25, 50, 2.5), primary_muscles: String(fields.primary_muscles || "").split(",").filter(Boolean), secondary_muscles: String(fields.secondary_muscles || "").split(",").filter(Boolean), photo_idb: photoKey, archived: false, created_at: nowIso(), updatedAt: nowIso() };
         d.stations.push(st); saveData(d); return jsonRes({ ...(await buildState(d)), created_station: st });
       } else {
         const st = d.stations.find((x) => x.id === fields.id);
@@ -560,7 +564,23 @@
     if (path === "/api/sessions/end") { const s = d.sessions.find((x) => x.is_active); if (!s || !s.entries.length) return jsonRes({ error: "Log at least one exercise first." }, 400); const sum = summarizeSession(s); s.duration_sec = sum.duration_sec; s.is_active = false; s.ended_at = nowIso(); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), summary: summarizeSession(s) }); }
     if (path === "/api/sessions/discard") { d.sessions = d.sessions.filter((s) => !s.is_active); saveData(d); return jsonRes(await buildState(d)); }
     if (path === "/api/sessions/delete") { d.sessions = d.sessions.filter((s) => s.id !== body.id); saveData(d); return jsonRes(await buildState(d)); }
-    if (path === "/api/sessions/entry") { const s = d.sessions.find((x) => x.is_active); const st = d.stations.find((x) => x.id === body.station_id); if (!s || !st) return jsonRes({ error: "Invalid session or station" }, 400); const en = enrichEntry(body, st); s.entries.push(en); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), logged_entry: en }); }
+    if (path === "/api/sessions/entry") {
+      const s = d.sessions.find((x) => x.is_active);
+      const st = d.stations.find((x) => x.id === body.station_id);
+      if (!s || !st) return jsonRes({ error: "Invalid session or station" }, 400);
+      if (st.mode === "cardio") {
+        const dur = Number(body.duration_min), cal = Number(body.calories || 0);
+        if (!Number.isFinite(dur) || dur <= 0 || dur > 600) return jsonRes({ error: "Enter valid cardio duration (1–600 min)." }, 400);
+        if (!Number.isFinite(cal) || cal < 0 || cal > 10000) return jsonRes({ error: "Enter valid calories (0–10,000)." }, 400);
+      } else {
+        const sets = Number(body.sets), reps = Number(body.reps), wt = Number(body.weight);
+        if (!Number.isInteger(sets) || sets < 1 || sets > 50) return jsonRes({ error: "Sets must be a whole number from 1 to 50." }, 400);
+        if (!Number.isInteger(reps) || reps < 1 || reps > 200) return jsonRes({ error: "Reps must be a whole number from 1 to 200." }, 400);
+        if (!Number.isFinite(wt) || wt < 0 || wt > 1000) return jsonRes({ error: "Weight must be between 0 and 1,000 kg." }, 400);
+      }
+      const en = enrichEntry(body, st); s.entries.push(en); s.updatedAt = nowIso(); saveData(d);
+      return jsonRes({ ...(await buildState(d)), logged_entry: en });
+    }
     if (path === "/api/sessions/entry/update") {
       const s = body.session_id ? d.sessions.find((x) => x.id === body.session_id) : d.sessions.find((x) => x.is_active);
       if (!s || !s.entries.length) return jsonRes({ error: "No logged set to update." }, 400);
@@ -577,7 +597,12 @@
     }
     if (path === "/api/sessions/repeat-last") { const s = d.sessions.find((x) => x.is_active); if (!s || !s.entries.length) return jsonRes({ error: "No previous set." }, 400); const last = { ...s.entries[s.entries.length - 1], id: uid(), logged_at: nowIso() }; s.entries.push(last); s.updatedAt = nowIso(); saveData(d); return jsonRes({ ...(await buildState(d)), logged_entry: last }); }
     if (path === "/api/sessions/entry/delete") { const s = d.sessions.find((x) => x.id === body.session_id); if (s) { s.entries = s.entries.filter((e) => e.id !== body.entry_id); s.updatedAt = nowIso(); } saveData(d); return jsonRes(await buildState(d)); }
-    if (path === "/api/sessions/retroactive") { const entries = (body.entries || []).map((e) => enrichEntry({ ...e, logged_at: `${body.date}T12:00:00` }, d.stations.find((x) => x.id === e.station_id))); const s = { id: uid(), date: body.date, started_at: `${body.date}T12:00:00`, duration_sec: clampNum(body.duration_min, 1, 600, 45) * 60, is_active: false, retroactive: true, updatedAt: nowIso(), entries }; d.sessions.push(s); saveData(d); return jsonRes({ ...(await buildState(d)), summary: summarizeSession(s) }); }
+    if (path === "/api/sessions/retroactive") {
+      if (!body.date || body.date > todayIso()) return jsonRes({ error: "Future dates aren't allowed for past workouts." }, 400);
+      const entries = (body.entries || []).map((e) => enrichEntry({ ...e, logged_at: `${body.date}T12:00:00` }, d.stations.find((x) => x.id === e.station_id)));
+      const s = { id: uid(), date: body.date, started_at: `${body.date}T12:00:00`, duration_sec: clampNum(body.duration_min, 1, 600, 45) * 60, is_active: false, retroactive: true, updatedAt: nowIso(), entries };
+      d.sessions.push(s); saveData(d); return jsonRes({ ...(await buildState(d)), summary: summarizeSession(s) });
+    }
     if (path.startsWith("/api/stations/") && path.endsWith("/stats")) {
       const sid = path.split("/")[3]; const st = d.stations.find((x) => x.id === sid);
       const series = d.sessions.filter((s) => !s.is_active).sort((a, b) => a.date.localeCompare(b.date)).map((s) => {
@@ -587,14 +612,64 @@
       return jsonRes({ station: st, sessions_total: series.length, series, latest: series[series.length - 1] || null, pb: { max_e1rm: Math.max(0, ...series.map((r) => r.e1rm || 0)), max_weight: Math.max(0, ...series.map((r) => r.max_weight || 0)), max_points: Math.max(0, ...series.map((r) => r.points || 0)), max_duration_min: Math.max(0, ...series.map((r) => r.duration_min || 0)), max_calories: Math.max(0, ...series.map((r) => r.calories || 0)) }, deltas: {}, progression: computeProgression(st, d.sessions) });
     }
     if (path === "/api/muscles/heatmap") {
+      const sp = new URL(url, location.origin).searchParams;
+      const range = sp.get("range") || "7d";
+      const tIso = todayIso();
+      let startIso = "1970-01-01", endIso = tIso;
+      if (range === "today") { startIso = tIso; endIso = tIso; }
+      else if (range === "7d") { const dt = new Date(tIso + "T12:00:00"); dt.setDate(dt.getDate() - 6); startIso = dt.toISOString().slice(0, 10); }
+      else if (range === "30d") { const dt = new Date(tIso + "T12:00:00"); dt.setDate(dt.getDate() - 29); startIso = dt.toISOString().slice(0, 10); }
+      else if (range === "custom") { startIso = sp.get("start") || "1970-01-01"; endIso = sp.get("end") || tIso; }
+
       const muscles = {}; Object.entries(MUSCLE_GROUPS).forEach(([id, m]) => { muscles[id] = { id, ...m, sets: 0, volume: 0, load_score: 0, relative_load: 0, last_trained: null, recovery_estimate: "Fresh", recent_exercises: [] }; });
-      d.sessions.filter((s) => !s.is_active).forEach((s) => (s.entries || []).forEach((e) => {
+      let pushSets = 0, pullSets = 0, upperSets = 0, lowerSets = 0;
+      const exTrack = {};
+      d.sessions.filter((s) => !s.is_active && s.date >= startIso && s.date <= endIso).forEach((s) => (s.entries || []).forEach((e) => {
+        if (e.mode === "cardio") return;
         const st = d.stations.find((x) => x.id === e.station_id);
-        (st?.primary_muscles || []).forEach((mid) => { if (muscles[mid]) { muscles[mid].sets += e.sets || 1; muscles[mid].volume += e.volume || 0; muscles[mid].load_score += (e.sets || 1) * 10; muscles[mid].last_trained = s.date; muscles[mid].recovery_estimate = `Trained ${s.date}`; } });
+        const sets = e.sets || 1;
+        const applyMuscle = (mid, weight) => {
+          const m = muscles[mid];
+          if (!m) return;
+          m.sets = round2(m.sets + sets * weight);
+          m.volume = round2(m.volume + (e.volume || 0) * weight);
+          m.load_score += sets * 10 * weight;
+          if (!m.last_trained || s.date > m.last_trained) { m.last_trained = s.date; m.recovery_estimate = `Trained ${s.date}`; }
+          if (weight === 1) {
+            if (m.balance === "push") pushSets += sets;
+            else if (m.balance === "pull") pullSets += sets;
+            if (m.region === "upper") upperSets += sets;
+            else if (m.region === "lower") lowerSets += sets;
+          }
+          const exName = e.exercise_name || e.station_name;
+          exTrack[mid] = exTrack[mid] || {};
+          const prevEx = exTrack[mid][exName] || { name: exName, sets: 0, last_date: s.date };
+          prevEx.sets = round2(prevEx.sets + sets * weight);
+          if (s.date > prevEx.last_date) prevEx.last_date = s.date;
+          exTrack[mid][exName] = prevEx;
+        };
+        (st?.primary_muscles || []).forEach((mid) => applyMuscle(mid, 1));
+        (st?.secondary_muscles || []).forEach((mid) => applyMuscle(mid, 0.5));
       }));
       const maxL = Math.max(1, ...Object.values(muscles).map((m) => m.load_score));
-      Object.values(muscles).forEach((m) => { m.relative_load = round2((m.load_score / maxL) * 100); });
-      return jsonRes({ muscles, balance: { push_sets: 0, pull_sets: 0, push_pct: 50, pull_pct: 50, upper_sets: 0, lower_sets: 0, upper_pct: 50, lower_pct: 50 }, disclaimer: "Recovery cues are estimates from your logged training history only." });
+      Object.values(muscles).forEach((m) => {
+        m.relative_load = m.load_score > 0 ? round2((m.load_score / maxL) * 100) : 0;
+        m.recent_exercises = Object.values(exTrack[m.id] || {}).sort((a, b) => b.last_date.localeCompare(a.last_date)).slice(0, 5);
+      });
+      const ppTot = pushSets + pullSets;
+      const ulTot = upperSets + lowerSets;
+      return jsonRes({
+        muscles,
+        balance: {
+          push_sets: round2(pushSets), pull_sets: round2(pullSets),
+          push_pct: ppTot > 0 ? Math.round((pushSets / ppTot) * 100) : 50,
+          pull_pct: ppTot > 0 ? Math.round((pullSets / ppTot) * 100) : 50,
+          upper_sets: round2(upperSets), lower_sets: round2(lowerSets),
+          upper_pct: ulTot > 0 ? Math.round((upperSets / ulTot) * 100) : 50,
+          lower_pct: ulTot > 0 ? Math.round((lowerSets / ulTot) * 100) : 50,
+        },
+        disclaimer: "Recovery cues are estimates from your logged training history only.",
+      });
     }
     if (path === "/api/snaps/upload" && opts.body instanceof FormData) {
       const img = opts.body.get("image");
@@ -612,7 +687,10 @@
       return jsonRes(await buildState(d));
     }
     if (path === "/api/import/json") {
-      const inc = body.data || {};
+      const inc = body.data;
+      if (!inc || typeof inc !== "object" || Array.isArray(inc) || !Array.isArray(inc.stations) || !Array.isArray(inc.sessions)) {
+        return jsonRes({ error: "Invalid IronLog backup file. Expected JSON with stations[] and sessions[]." }, 400);
+      }
       if (body.mode === "replace") {
         const curKey = d.profile.ai_settings.api_key;
         const next = { ...defaultData(), ...inc };

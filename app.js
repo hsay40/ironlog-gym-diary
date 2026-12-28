@@ -87,8 +87,15 @@ async function api(path, body = null, { signal = null } = {}) {
     : { method: "GET" };
   if (signal) opts.signal = signal;
   const res = await fetch(path, opts);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Request failed");
+  const raw = await res.text();
+  let data = null;
+  if (raw) {
+    try { data = JSON.parse(raw); }
+    catch (_) {
+      throw new Error(`Server returned HTTP ${res.status} (non-JSON response). Please check your connection or API route.`);
+    }
+  }
+  if (!res.ok) throw new Error((data && data.error) || `Request failed (HTTP ${res.status})`);
   return data;
 }
 
@@ -1080,27 +1087,70 @@ function renderWorkout() {
         const card = btn.closest(".logger-card");
         const body = { station_id: sid };
         if (st.mode === "cardio") {
-          body.duration_min = Number(card.querySelector(".in-dur").value) || 0;
-          body.additional_weight = Number(card.querySelector(".in-add").value) || 0;
-          body.calories = Number(card.querySelector(".in-cal").value) || 0;
+          const durRaw = card.querySelector(".in-dur").value.trim();
+          const addRaw = card.querySelector(".in-add").value.trim();
+          const calRaw = card.querySelector(".in-cal").value.trim();
+          const dur = Number(durRaw);
+          const add = addRaw === "" ? 0 : Number(addRaw);
+          const cal = calRaw === "" ? 0 : Number(calRaw);
+          if (durRaw === "" || !Number.isFinite(dur) || dur < 1 || dur > 600) {
+            showToast("Duration must be between 1 and 600 minutes.", true); return;
+          }
+          if (!Number.isFinite(cal) || cal < 0 || cal > 10000) {
+            showToast("Calories must be between 0 and 10,000.", true); return;
+          }
+          if (!Number.isFinite(add) || add < 0 || add > 500) {
+            showToast("Additional weight must be between 0 and 500 kg.", true); return;
+          }
+          body.duration_min = dur;
+          body.additional_weight = add;
+          body.calories = cal;
         } else {
           const exSel = card.querySelector(".in-ex");
           const exCust = card.querySelector(".in-ex-custom");
           const exName = exSel?.value === "__custom__" ? (exCust?.value.trim() || st.name) : (exSel?.value || st.name);
+          const setsRaw = card.querySelector(".in-sets").value.trim();
+          const repsRaw = card.querySelector(".in-reps").value.trim();
+          const wtRaw = card.querySelector(".in-wt").value.trim();
+          const addRaw = card.querySelector(".in-add").value.trim();
+          const rpeRaw = card.querySelector(".in-rpe").value.trim();
+          const sets = Number(setsRaw);
+          const reps = Number(repsRaw);
+          const wt = Number(wtRaw);
+          const add = addRaw === "" ? 0 : Number(addRaw);
+          if (setsRaw === "" || !Number.isInteger(sets) || sets < 1 || sets > 50) {
+            showToast("Sets must be a whole number between 1 and 50.", true); return;
+          }
+          if (repsRaw === "" || !Number.isInteger(reps) || reps < 1 || reps > 200) {
+            showToast("Reps must be a whole number between 1 and 200.", true); return;
+          }
+          if (wtRaw === "" || !Number.isFinite(wt) || wt < 0 || wt > 1000) {
+            showToast("Weight must be between 0 and 1,000 kg.", true); return;
+          }
+          if (!Number.isFinite(add) || add < 0 || add > 500) {
+            showToast("Additional weight must be between 0 and 500 kg.", true); return;
+          }
           body.exercise_name = exName;
-          body.sets = Number(card.querySelector(".in-sets").value) || 1;
-          body.reps = Number(card.querySelector(".in-reps").value) || 1;
-          body.weight = Number(card.querySelector(".in-wt").value) || 0;
-          body.additional_weight = Number(card.querySelector(".in-add").value) || 0;
-          const rpeVal = card.querySelector(".in-rpe").value;
-          if (rpeVal) body.rpe = Number(rpeVal);
+          body.sets = sets;
+          body.reps = reps;
+          body.weight = wt;
+          body.additional_weight = add;
+          if (rpeRaw !== "") {
+            const rpe = Number(rpeRaw);
+            if (!Number.isFinite(rpe) || rpe < 1 || rpe > 10) {
+              showToast("RPE must be between 1 and 10.", true); return;
+            }
+            body.rpe = rpe;
+          }
         }
         btn.disabled = true;
         try {
           const res = await api("/api/sessions/entry", body);
           render(res);
           const e = res.logged_entry;
-          showToast(e.mode === "cardio" ? `Logged ${e.station_name} (+${e.points} pts)` : `Logged ${e.sets}×${e.reps} ${e.station_name} · 1RM ${e.e1rm} kg`);
+          showToast(e.mode === "cardio"
+            ? `Logged ${e.station_name} (+${e.points} pts)`
+            : `Logged ${e.sets} ${e.sets === 1 ? "set" : "sets"} × ${e.reps} reps ${e.station_name} @ ${e.weight} kg · 1RM ${e.e1rm} kg`);
         } catch (err) { showToast(err.message, true); btn.disabled = false; }
       };
     });
@@ -1181,7 +1231,8 @@ function renderWorkout() {
     });
     list.querySelectorAll("[data-edel]").forEach((btn) => {
       btn.onclick = async () => {
-        try { render(await api("/api/sessions/entry/delete", { session_id: sess.id, entry_id: btn.dataset.edel })); }
+        if (!confirm("Delete this logged set?")) return;
+        try { render(await api("/api/sessions/entry/delete", { session_id: sess.id, entry_id: btn.dataset.edel })); showToast("Set deleted"); }
         catch (err) { showToast(err.message, true); }
       };
     });
@@ -1469,6 +1520,8 @@ function addRetroRow() {
 
 function openRetroModal() {
   if (!state.stations.length) { showToast("Add at least one station first!", true); switchTab("stations"); openStationModal(); return; }
+  const todayStr = new Date().toISOString().slice(0, 10);
+  $("retroDate").max = todayStr;
   $("retroDate").value = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   $("retroDuration").value = 45; $("retroNote").value = ""; $("retroRows").innerHTML = "";
   addRetroRow(); $("retroModal").classList.add("open");
@@ -1488,6 +1541,12 @@ if ($("retroAddStationBtn")) {
 
 $("retroForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const rDate = $("retroDate").value;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  if (!rDate || rDate > todayStr) {
+    showToast("Workout date cannot be in the future.", true);
+    return;
+  }
   const entries = [];
   $("retroRows").querySelectorAll(".logger-card").forEach((row) => {
     const sid = row.querySelector(".r-st").value;
@@ -1497,7 +1556,7 @@ $("retroForm").addEventListener("submit", async (e) => {
     else entries.push({ station_id: sid, sets: Number(row.querySelector(".r-sets").value) || 1, reps: Number(row.querySelector(".r-reps").value) || 1, weight: Number(row.querySelector(".r-wt").value) || 0, rpe: row.querySelector(".r-rpe").value ? Number(row.querySelector(".r-rpe").value) : null });
   });
   try {
-    const res = await api("/api/sessions/retroactive", { date: $("retroDate").value, duration_min: Number($("retroDuration").value) || 45, note: $("retroNote").value.trim(), entries });
+    const res = await api("/api/sessions/retroactive", { date: rDate, duration_min: Number($("retroDuration").value) || 45, note: $("retroNote").value.trim(), entries });
     $("retroModal").classList.remove("open"); render(res); showSummaryModal(res.summary); showToast("Past workout saved!");
   } catch (err) { showToast(err.message, true); }
 });
@@ -2336,6 +2395,17 @@ $("importModeSelect").addEventListener("change", () => {
 
 $("saveProfileBtn").addEventListener("click", async () => {
   const nickname = $("nicknameInput").value.trim();
+  const rawBw = Number($("bodyWeightInput").value);
+  const rawHt = Number($("heightCmInput").value);
+  const rawCal = Number($("calTargetInput").value);
+  const rawMet = Number($("strengthMetInput").value);
+  const rawFreezes = Number($("freezeBalanceInput").value);
+  const adjusted =
+    (!Number.isFinite(rawBw) || rawBw < 1 || rawBw > 300) ||
+    (!Number.isFinite(rawHt) || rawHt < 80 || rawHt > 260) ||
+    (!Number.isFinite(rawCal) || rawCal < 1 || rawCal > 10000) ||
+    (!Number.isFinite(rawMet) || rawMet < 1 || rawMet > 15) ||
+    (!Number.isFinite(rawFreezes) || rawFreezes < 0 || rawFreezes > 30);
   const bw = sanitizeNum($("bodyWeightInput").value, 1, 300, state?.profile?.body_weight_kg || 70);
   const ht = sanitizeNum($("heightCmInput").value, 80, 260, state?.profile?.height_cm || 170);
   const cal = Math.round(sanitizeNum($("calTargetInput").value, 1, 10000, state?.profile?.daily_cal_target || 450));
@@ -2348,7 +2418,7 @@ $("saveProfileBtn").addEventListener("click", async () => {
   $("freezeBalanceInput").value = freezes;
   try {
     render(await api("/api/profile", { nickname, body_weight_kg: bw, height_cm: ht, daily_cal_target: cal, strength_met: met, freezes_available: freezes }));
-    showToast("Profile saved!");
+    showToast(adjusted ? "Profile saved (out-of-range values adjusted to safe limits)" : "Profile saved!");
   } catch (e) { showToast(e.message, true); }
 });
 
@@ -2552,6 +2622,13 @@ let vaLastUndo = null;
 let vaLastTranscriptKey = "";
 let vaLastTranscriptTs = 0;
 
+if ($("startRest90Btn")) {
+  $("startRest90Btn").addEventListener("click", () => {
+    restCountdownEndMs = Date.now() + 90000;
+    if ($("stopRestBtn")) $("stopRestBtn").style.display = "inline-flex";
+    showToast("90s rest timer started");
+  });
+}
 if ($("stopRestBtn")) {
   $("stopRestBtn").addEventListener("click", () => {
     restCountdownEndMs = null;
