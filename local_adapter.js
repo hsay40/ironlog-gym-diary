@@ -196,9 +196,20 @@
   ];
 
   const uid = () => Math.random().toString(16).slice(2, 12);
-  const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const localIsoOf = (dt) => new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const todayIso = () => localIsoOf(new Date());
   const nowIso = () => new Date().toISOString();
   const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve) => {
+      if (!blob) return resolve(null);
+      const r = new FileReader();
+      r.onload = () => resolve(typeof r.result === "string" ? r.result : null);
+      r.onerror = () => resolve(null);
+      r.readAsDataURL(blob);
+    });
+  }
 
   function clampNum(val, min, max, fallback) {
     if (val === "" || val === null || val === undefined) return fallback;
@@ -339,10 +350,18 @@
     const wkCounts = {}, wkPts = {};
     completed.forEach((s) => { const w = isoWeekKey(s.date); wkCounts[w] = (wkCounts[w] || 0) + 1; wkPts[w] = (wkPts[w] || 0) + s.total_points; });
     const frozen = new Set(d.frozen_weeks || []);
+    // Real remaining seconds until end of Sunday (weekly) and end of today (daily)
+    const nowDt = new Date();
+    const endOfDay = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + 1, 0, 0, 0);
+    const secLeftDay = Math.max(0, Math.floor((endOfDay.getTime() - nowDt.getTime()) / 1000));
+    const daysToEndOfWeek = 7 - ((nowDt.getDay() + 6) % 7); // Mon=7, Sun=1
+    const endOfWeek = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + daysToEndOfWeek, 0, 0, 0);
+    const secLeftWeek = Math.max(0, Math.floor((endOfWeek.getTime() - nowDt.getTime()) / 1000));
+
     const weeksHist = [];
     for (let i = 11; i >= 0; i--) {
       const dt = new Date(); dt.setDate(dt.getDate() - i * 7);
-      const iso = dt.toISOString().slice(0, 10), wk = isoWeekKey(iso);
+      const iso = localIsoOf(dt), wk = isoWeekKey(iso);
       weeksHist.push({ week: wk, start: iso, label: dt.toLocaleDateString("en-US", { month: "short", day: "numeric" }), workouts: wkCounts[wk] || 0, points: wkPts[wk] || 0, frozen: frozen.has(wk), active: (wkCounts[wk] || 0) > 0 || frozen.has(wk), is_current: i === 0 });
     }
     let wStreak = 0;
@@ -351,19 +370,28 @@
       else if (i === weeksHist.length - 1) continue;
       else break;
     }
-    const wStatus = (wkCounts[curWk] || 0) > 0 ? "active" : frozen.has(curWk) ? "frozen" : wStreak > 0 ? "expiring" : "broken";
+    const wStatus = (wkCounts[curWk] || 0) > 0
+      ? "active"
+      : frozen.has(curWk)
+        ? "frozen"
+        : (wStreak > 0 ? (secLeftWeek <= 48 * 3600 ? "expiring" : "pending") : "broken");
 
     const wt = clampNum(d.profile.body_weight_kg, 1, 300, 70);
     const tgt = clampNum(d.profile.daily_cal_target, 1, 10000, 500);
     const met = clampNum(d.profile.strength_met, 1, 15, 5);
     const act = d.daily_activity[tIso] || {};
-    let cardioCal = 0, strengthCal = 0;
+    let cardioCal = 0, strengthCal = 0, totalCardioMins = 0;
     completed.filter((s) => s.date === tIso).forEach((s) => {
       let cMins = 0, hasStr = false;
       (s.entries || []).forEach((e) => { if (e.mode === "cardio") { cardioCal += e.calories || 0; cMins += e.duration_min || 0; } else hasStr = true; });
+      totalCardioMins += cMins;
       if (hasStr) strengthCal += met * 3.5 * wt / 200 * Math.max(0, (s.duration_sec || 0) / 60 - cMins);
     });
-    const steps = act.steps || 0, stepCal = round2(steps * wt * 0.0005), workCal = round2(cardioCal + strengthCal);
+    const steps = act.steps || 0;
+    const nonWorkoutOnly = act.non_workout_steps_only !== false;
+    // When "Non-workout steps only" is unchecked, deduct estimated cardio-workout steps (~110 steps/min) so cardio isn't double-counted
+    const effectiveSteps = nonWorkoutOnly ? steps : Math.max(0, steps - Math.round(totalCardioMins * 110));
+    const stepCal = round2(effectiveSteps * wt * 0.0005), workCal = round2(cardioCal + strengthCal);
     const rem = round2(Math.max(0, tgt - workCal - stepCal));
     const daily_calories = {
       date: tIso, body_weight_kg: wt, target_kcal: tgt, strength_met: met, workout_kcal: workCal, cardio_kcal: round2(cardioCal), strength_kcal_estimate: round2(strengthCal),
@@ -406,14 +434,6 @@
       const maxPts = Math.max(0, ...entries.map((e) => e.points || 0));
       return { station_id: st.id, name: st.name, number: st.number || "", mode: st.mode, archived: Boolean(st.archived), sessions: stSessions.length, pb: { max_e1rm: max1rm, max_weight: maxWt, max_points: maxPts }, deltas: {}, progression_status: progressions[st.id]?.status || "—" };
     }).filter(Boolean);
-
-    // Real remaining seconds until end of Sunday (weekly) and end of today (daily)
-    const nowDt = new Date();
-    const endOfDay = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + 1, 0, 0, 0);
-    const secLeftDay = Math.max(0, Math.floor((endOfDay.getTime() - nowDt.getTime()) / 1000));
-    const daysToEndOfWeek = 7 - ((nowDt.getDay() + 6) % 7); // Mon=7, Sun=1
-    const endOfWeek = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() + daysToEndOfWeek, 0, 0, 0);
-    const secLeftWeek = Math.max(0, Math.floor((endOfWeek.getTime() - nowDt.getTime()) / 1000));
 
     // Median duration resists outliers (e.g. a forgotten 3-hour open timer)
     const sortedDurs = completed.map((s) => s.duration_sec || 0).filter((n) => n > 0).sort((a, b) => a - b);
@@ -605,9 +625,23 @@
     }
     if (path.startsWith("/api/stations/") && path.endsWith("/stats")) {
       const sid = path.split("/")[3]; const st = d.stations.find((x) => x.id === sid);
-      const series = d.sessions.filter((s) => !s.is_active).sort((a, b) => a.date.localeCompare(b.date)).map((s) => {
+      const sp = new URL(url, location.origin).searchParams;
+      const tf = sp.get("timeframe") || "all";
+      let minDate = "1970-01-01";
+      if (tf === "7d" || tf === "30d" || tf === "90d") {
+        const days = tf === "7d" ? 6 : tf === "30d" ? 29 : 89;
+        const dt = new Date(todayIso() + "T12:00:00");
+        dt.setDate(dt.getDate() - days);
+        minDate = localIsoOf(dt);
+      }
+      const series = d.sessions.filter((s) => !s.is_active && s.date >= minDate).sort((a, b) => a.date.localeCompare(b.date)).map((s) => {
         const m = (s.entries || []).filter((e) => e.station_id === sid); if (!m.length) return null;
-        return st.mode === "cardio" ? { date: s.date, points: m.reduce((a, e) => a + e.points, 0), duration_min: m.reduce((a, e) => a + e.duration_min, 0), calories: m.reduce((a, e) => a + e.calories, 0), additional_weight: 0, entries: m } : { date: s.date, sets: m.reduce((a, e) => a + e.sets, 0), reps: m.reduce((a, e) => a + e.sets * e.reps, 0), max_weight: Math.max(...m.map((e) => e.total_weight)), avg_weight: Math.max(...m.map((e) => e.total_weight)), e1rm: Math.max(...m.map((e) => e.e1rm)), points: m.reduce((a, e) => a + e.points, 0), entries: m };
+        if (st.mode === "cardio") {
+          return { date: s.date, points: m.reduce((a, e) => a + e.points, 0), duration_min: m.reduce((a, e) => a + e.duration_min, 0), calories: m.reduce((a, e) => a + e.calories, 0), additional_weight: 0, entries: m };
+        }
+        const totSets = m.reduce((a, e) => a + (e.sets || 1), 0);
+        const weightedWt = m.reduce((a, e) => a + (e.total_weight || 0) * (e.sets || 1), 0);
+        return { date: s.date, sets: totSets, reps: m.reduce((a, e) => a + (e.sets || 1) * (e.reps || 1), 0), max_weight: Math.max(...m.map((e) => e.total_weight || 0)), avg_weight: round2(totSets > 0 ? weightedWt / totSets : 0), e1rm: Math.max(...m.map((e) => e.e1rm || 0)), points: m.reduce((a, e) => a + e.points, 0), entries: m };
       }).filter(Boolean);
       return jsonRes({ station: st, sessions_total: series.length, series, latest: series[series.length - 1] || null, pb: { max_e1rm: Math.max(0, ...series.map((r) => r.e1rm || 0)), max_weight: Math.max(0, ...series.map((r) => r.max_weight || 0)), max_points: Math.max(0, ...series.map((r) => r.points || 0)), max_duration_min: Math.max(0, ...series.map((r) => r.duration_min || 0)), max_calories: Math.max(0, ...series.map((r) => r.calories || 0)) }, deltas: {}, progression: computeProgression(st, d.sessions) });
     }
@@ -768,7 +802,7 @@
       const stationList = (activeStations.length ? activeStations : d.stations).map((s) => `id="${s.id}" name="${s.name}" #${s.number || ""} (${s.mode})`).join("; ") || "(none)";
       const ctx = body.context || {};
       const gymGlossary = `GYM & HEALTH GLOSSARY: Interpret STT typos/aliases naturally ('wrap'/'raps'='reps', 'kilo'='kg', 'maara'/'kiya'/'laga diye'='did', 'pichla set'='last set', 'agla set'='next set', 'badha do'=increase weight, 'kam kar do'=decrease weight, 'dedh min'=90s, 'do min'=120s, 'saath'=60, 'pachas'=50, 'pecs'=chest, 'delts'=shoulders, 'lats'=back, 'bi'=biceps, 'tri'=triceps, 'quads'=front thigh, 'hams'=back thigh). Understand core terms: reps, sets, superset, drop set, PR/PB, 1RM (Epley), RPE/RIR, progressive overload, deload, tempo (eccentric/concentric/pause), ROM, compound/isolation, PPL (push/pull/legs), Zone 2/HIIT/LISS, BMI, calorie deficit/surplus, macros/protein, hydration, DOMS, recovery, rest day. For sharp pain/injury, advise stopping and consulting a professional (no medical diagnosis).`;
-      const sys = `You are Ronnie, IronLog's hyped, friendly human fitness trainer mascot and hands-free workout assistant. Your iconic catchphrases are "Yeah buddy!" and "Light weight, baby!" — use them naturally (sparingly) when hyping starts, heavy/completed sets, PRs, or finishes. Understand English, Hindi, and Hinglish (plus Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu). Keep spoken "response" SHORT (max 16 words, in ${cfg.label}).\n${gymGlossary}\nIRONLOG WEBSITE GUIDE (use when user asks where to do anything): Home tab = Streak card, Start Workout, Gym Snaps (+ Snap & × Delete), Daily Calorie Burn ring & steps, Last Workout, Onboarding. Workout tab = Live timer, manual station logging with inline Inc kg editor & ± buttons, Rest countdown timer, + Log Missed. Stations tab = Add/edit/archive gym machines (10 defaults pre-loaded), muscle tags, Auto-Detect photo. Insights tab = Overview (workload chart, heatmap), PRs (all-time records), Muscles (interactive front/back body heatmap), Station (per-machine charts), 1RM (Epley calculator). Header icons = Book icon (Machine Library with animated visual guides, possible exercises with primary/secondary muscles, 12-language switch, Bulbul audio, + Add as Station), Sparkle icon (Ronnie AI Chat), Gear icon (Profile, BMI height/weight, daily calorie target, Language, Sarvam API key/voice, Export/Import JSON & CSV).\nNEVER invent missing weight_kg or reps — return intent='clarification' instead.\nFor general fitness/health questions or "where is X in the app?" questions, return intent='clarification' with a crisp helpful answer in "response".\nSTATIONS: ${stationList}\nCONTEXT: ${JSON.stringify(ctx)}\nReturn ONLY JSON: {"intent":"start_workout"|"log_set"|"update_last_set"|"undo_last_set"|"start_rest_timer"|"stop_rest_timer"|"next_exercise"|"skip_exercise"|"workout_status"|"finish_workout"|"clarification"|"unknown","workout_type":string|null,"station_id":string|null,"exercise":string|null,"sets":number|null,"weight_kg":number|null,"reps":number|null,"rpe":number|null,"duration_min":number|null,"calories":number|null,"rest_seconds":number|null,"response":string,"needs_clarification":boolean}`;
+      const sys = `You are Ronnie, IronLog's hyped, friendly human fitness trainer mascot and hands-free workout assistant. Your iconic catchphrases are "Yeah buddy!" and "Light weight, baby!" — use them naturally (sparingly) when hyping starts, heavy/completed sets, PRs, or finishes. Understand English, Hindi, and Hinglish (plus Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu). Reply in the SAME language/script the user just used (English, Hindi Devanagari, or Hinglish); if unclear, default to ${cfg.label}. Keep spoken "response" SHORT (max 18 words).\n${gymGlossary}\nIRONLOG WEBSITE GUIDE (use when user asks where to do anything): Home tab = Streak card, Start Workout, Gym Snaps (+ Snap & × Delete), Daily Calorie Burn ring & steps, Last Workout, Onboarding. Workout tab = Live timer, manual station logging with inline Inc kg editor & ± buttons, Rest countdown timer, + Log Missed. Stations tab = Add/edit/archive gym machines (10 defaults pre-loaded), muscle tags, Auto-Detect photo. Insights tab = Overview (workload chart, heatmap), PRs (all-time records), Muscles (interactive front/back body heatmap), Station (per-machine charts), 1RM (Epley calculator). Header icons = Book icon (Machine Library with animated visual guides, possible exercises with primary/secondary muscles, 12-language switch, Bulbul audio, + Add as Station), Sparkle icon (Ronnie AI Chat), Gear icon (Profile, BMI height/weight, daily calorie target, Language, Sarvam API key/voice, Export/Import JSON & CSV).\nNEVER invent missing weight_kg or reps — return intent='clarification' instead.\nFor read-only questions about PRs, recent workouts, streak, or "what is my PR?", answer directly in "response" from CONTEXT.personal_records / recent_sessions / streak_weeks using intent='workout_status' (do NOT require an active workout). For general fitness/health questions or "where is X in the app?" questions, return intent='clarification' with a crisp helpful answer in "response".\nSTATIONS: ${stationList}\nCONTEXT: ${JSON.stringify(ctx)}\nReturn ONLY JSON: {"intent":"start_workout"|"log_set"|"update_last_set"|"undo_last_set"|"start_rest_timer"|"stop_rest_timer"|"next_exercise"|"skip_exercise"|"workout_status"|"finish_workout"|"clarification"|"unknown","workout_type":string|null,"station_id":string|null,"exercise":string|null,"sets":number|null,"weight_kg":number|null,"reps":number|null,"rpe":number|null,"duration_min":number|null,"calories":number|null,"rest_seconds":number|null,"response":string,"needs_clarification":boolean}`;
       const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b", response_format: { type: "json_object" }, reasoning_effort: "none", temperature: 0, max_tokens: 320, messages: [{ role: "system", content: sys }, { role: "user", content: transcript }] } });
       const raw = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
       const validIds = new Set(d.stations.map((s) => s.id));
@@ -841,7 +875,7 @@
       const coachSys =
         `You are Ronnie, the built-in gym trainer mascot inside IronLog (a personal local-first gym training diary). ` +
         `Your iconic catchphrases are "Yeah buddy!" and "Light weight, baby!" — weave them in naturally to motivate the lifter without overdoing it. ` +
-        `Never ask "which diary app?" — you live inside IronLog. Respond briefly (2-4 short sentences) in ${cfg.label}. ` +
+        `Never ask "which diary app?" — you live inside IronLog. Respond briefly (2-4 short sentences) in the SAME language/script the user just used (English, Hindi Devanagari, or Hinglish); if unclear, default to ${cfg.label}. ` +
         `Use the user's real workout memory below to answer "What should I train today?", PR, and recovery questions accurately. ` +
         `GYM & HEALTH KNOWLEDGE: Fluently explain and understand reps/sets (incl. Hinglish/typos like 'wrap'='reps', 'maara'='did'), supersets, drop sets, failure, PR/PB, 1RM (Epley), RPE/RIR, progressive overload, deload, tempo (eccentric/concentric/pause), ROM, compound vs isolation, PPL (push/pull/legs), Upper/Lower, Zone 2/HIIT/LISS cardio, BMI, BMR/TDEE, calorie deficit/surplus/maintenance, macros/protein, hydration, DOMS, sleep, recovery, rest days, and muscle aliases (pecs, delts, lats, quads, hams, glutes, core). If user reports sharp pain/injury, advise stopping and seeing a doctor (never diagnose). ` +
         `FULL APP MAP (help users navigate accurately): ` +
@@ -986,22 +1020,45 @@
   // Expose helper for client-side Export JSON/CSV when in static mode
   window.__ironlogExport = function (kind) {
     if (!isStaticMode) return false;
-    const d = loadData();
-    const safe = JSON.parse(JSON.stringify(d));
-    if (safe.profile?.ai_settings) safe.profile.ai_settings.api_key = "";
-    const blob = kind === "json"
-      ? new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" })
-      : new Blob([
-          "session_id,date,station_name,mode,sets,reps,weight,rpe,e1rm,volume,points\n" +
-          (d.sessions || []).filter((s) => !s.is_active).flatMap((s) => (s.entries || []).map((e) =>
-            [s.id, s.date, `"${(e.station_name || "").replace(/"/g, '""')}"`, e.mode, e.sets || "", e.reps || "", e.weight || "", e.rpe || "", e.e1rm || "", e.volume || "", e.points || ""].join(",")
-          )).join("\n")
-        ], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `ironlog-${kind === "json" ? "backup" : "workouts"}-${todayIso()}.${kind}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    (async () => {
+      const d = loadData();
+      const safe = JSON.parse(JSON.stringify(d));
+      if (safe.profile?.ai_settings) safe.profile.ai_settings.api_key = "";
+      if (kind === "json") {
+        // Embed IndexedDB station photos and gym snaps so backups transfer cleanly across devices
+        for (const st of safe.stations || []) {
+          if (st.photo_idb && !st.photo_data) {
+            try {
+              const b = await idbGet(st.photo_idb);
+              const u = await blobToDataUrl(b);
+              if (u) st.photo_data = u;
+            } catch (_) {}
+          }
+        }
+        for (const sn of safe.snaps || []) {
+          if (sn.idb_key && !sn.data_url) {
+            try {
+              const b = await idbGet(sn.idb_key);
+              const u = await blobToDataUrl(b);
+              if (u) sn.data_url = u;
+            } catch (_) {}
+          }
+        }
+      }
+      const blob = kind === "json"
+        ? new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" })
+        : new Blob([
+            "session_id,date,station_name,mode,sets,reps,weight,rpe,e1rm,volume,points\n" +
+            (d.sessions || []).filter((s) => !s.is_active).flatMap((s) => (s.entries || []).map((e) =>
+              [s.id, s.date, `"${(e.station_name || "").replace(/"/g, '""')}"`, e.mode, e.sets || "", e.reps || "", e.weight || "", e.rpe || "", e.e1rm || "", e.volume || "", e.points || ""].join(",")
+            )).join("\n")
+          ], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ironlog-${kind === "json" ? "backup" : "workouts"}-${todayIso()}.${kind}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    })();
     return true;
   };
 })();

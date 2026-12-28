@@ -422,16 +422,19 @@ function renderHome() {
   if (info.status === "active") { badge.textContent = mode === "weekly" ? "Flame Lit This Week" : "Flame Lit Today"; badge.className = "badge flame"; }
   else if (info.status === "frozen") { badge.textContent = "Frozen · Grace Active"; badge.className = "badge ice"; }
   else if (info.status === "expiring") { badge.textContent = "Expiring Soon"; badge.className = "badge danger"; }
+  else if (info.status === "pending") { badge.textContent = "Due This Week"; badge.className = "badge"; }
   else { badge.textContent = "Start Streak"; badge.className = "badge"; }
 
   if (mode === "weekly") {
     $("streakDesc").textContent = info.status === "expiring"
       ? `⏳ Log a workout within ${fmtCountdown(info.seconds_left)} (or freeze) to save your ${info.streak}-week streak!`
-      : info.status === "frozen"
-        ? `❄️ Rest-day grace active for ${info.current_week}. Your ${info.streak}-week streak is safe!`
-        : info.status === "active"
-          ? `${info.workouts_this_week} workout${info.workouts_this_week === 1 ? "" : "s"} this week · Best: ${info.best}w`
-          : `Log a workout this week to light your flame · Best: ${info.best}w`;
+      : info.status === "pending"
+        ? `${fmtCountdown(info.seconds_left)} left this week to keep your ${info.streak}-week streak · Best: ${info.best}w`
+        : info.status === "frozen"
+          ? `❄️ Rest-day grace active for ${info.current_week}. Your ${info.streak}-week streak is safe!`
+          : info.status === "active"
+            ? `${info.workouts_this_week} workout${info.workouts_this_week === 1 ? "" : "s"} this week · Best: ${info.best}w`
+            : `Log a workout this week to light your flame · Best: ${info.best}w`;
   } else {
     $("streakDesc").textContent = info.status === "expiring"
       ? `⏳ Log within ${fmtCountdown(info.seconds_left)} to keep your ${info.streak}-day streak!`
@@ -447,7 +450,7 @@ function renderHome() {
 
   const suffix = mode === "weekly" ? "w" : "d";
   renderWeekBars($("homeWeekBars"), st.weeks_history, 12);
-  if ($("ovSummaryChip")) $("ovSummaryChip").textContent = `${state.dashboard.total_workouts} workouts`;
+  if ($("ovSummaryChip")) $("ovSummaryChip").textContent = plural(state.dashboard.total_workouts, "workout", "workouts");
 
   // Onboarding checklist
   const ob = state.dashboard.onboarding;
@@ -3103,11 +3106,13 @@ async function executeAgentAction(action, skipSanity = false) {
 
   if (intent === "workout_status") {
     const sess = state.active_session;
-    if (!sess) {
-      spoken = "No workout is active right now.";
-    } else if (!spoken) {
-      const mins = Math.max(1, Math.round(getClientSessionSec(sess) / 60));
-      spoken = `You have logged ${sess.total_sets} sets across ${sess.exercise_count} stations in ${mins} minutes.`;
+    if (!spoken) {
+      if (!sess) {
+        spoken = "No workout is active right now.";
+      } else {
+        const mins = Math.max(1, Math.round(getClientSessionSec(sess) / 60));
+        spoken = `You have logged ${sess.total_sets} sets across ${sess.exercise_count} stations in ${mins} minutes.`;
+      }
     }
     await speakAgent(spoken);
     return;

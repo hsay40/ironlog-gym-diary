@@ -42,10 +42,10 @@
       </nav>
 
       <div class="header-right">
-        <select id="globalLangSelect" class="global-lang" title="Language & AI Voice"></select>
-        <button class="icon-btn" id="openLibraryBtn" data-tab="library" title="Machine Library & Visual Guides">📖</button>
-        <button class="icon-btn icon-btn-ai" id="openAssistantBtn" title="Sarvam AI Diary Assistant">✨</button>
-        <button class="icon-btn" id="openSettingsBtn" data-tab="data" title="Settings & Backup">⚙️</button>
+        <select id="globalLangSelect" class="global-lang" title="Language & AI Voice" aria-label="Language and AI Voice"></select>
+        <button class="icon-btn" id="openLibraryBtn" data-tab="library" title="Machine Library & Visual Guides" aria-label="Machine Library and Visual Guides">📖</button>
+        <button class="icon-btn icon-btn-ai" id="openAssistantBtn" title="Ronnie AI Coach" aria-label="Ronnie AI Coach">✨</button>
+        <button class="icon-btn" id="openSettingsBtn" data-tab="data" title="Settings & Backup" aria-label="Settings and Backup">⚙️</button>
       </div>
     </header>
 
@@ -71,7 +71,7 @@
             <div class="quote-author" id="quoteAuthor">— Daily Iron Motivation</div>
           </div>
         </div>
-        <button id="nextQuoteBtn" class="icon-btn icon-btn-sm" title="Next quote">↻</button>
+        <button id="nextQuoteBtn" class="icon-btn icon-btn-sm" title="Next quote" aria-label="Next quote">↻</button>
       </div>
 
       <!-- Bento Hero: Streak + Primary CTA -->
@@ -89,9 +89,9 @@
         </div>
         <div class="hero-actions">
           <div class="hero-icon-rail">
-            <button id="streakBriefBtn" class="icon-btn" title="Spoken Streak Brief">🔊</button>
-            <button id="homeShareBtn" class="icon-btn" title="Share Streak Card">↗</button>
-            <button id="replayIntroBtn" class="icon-btn" title="Quick Intro Guide">?</button>
+            <button id="streakBriefBtn" class="icon-btn" title="Spoken Streak Brief" aria-label="Spoken Streak Brief">🔊</button>
+            <button id="homeShareBtn" class="icon-btn" title="Share Streak Card" aria-label="Share Streak Card">↗</button>
+            <button id="replayIntroBtn" class="icon-btn" title="Quick Intro Guide" aria-label="Quick Intro Guide">?</button>
           </div>
           <button id="homeStartBtn" class="btn-primary btn-lg hero-cta">Start Workout</button>
         </div>
@@ -107,7 +107,7 @@
               <div class="card-sub" id="calFormulaSub">Local estimate</div>
             </div>
             <div class="row">
-              <span class="badge lime" id="homeBmiBadge">BMI —</span>
+              <span class="badge lime" id="homeBmiBadge" title="Standard BMI (kg/m²) — does not account for muscle mass.">BMI —</span>
               <label class="pill-toggle">
                 <input type="checkbox" id="restDayToggle" />
                 <span>Rest Day</span>
