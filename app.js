@@ -413,6 +413,38 @@ function renderHome() {
   const st = state.streaks;
   const mode = st.mode || "weekly";
   const info = st[mode];
+  // Dynamic daily greeting & Ronnie callout
+  const dg = $("dailyGreeting");
+  const rc = $("ronnieCallout");
+  if (dg) {
+    const dayName = new Date().toLocaleDateString("en-US", { weekday: "long" });
+    const hr = new Date().getHours();
+    const tod = hr < 12 ? "Morning" : hr < 17 ? "Afternoon" : "Evening";
+    const nick = (state.profile?.nickname || "").trim();
+    const who = nick ? `, ${nick}` : "";
+    if (state.active_session) {
+      dg.textContent = `${dayName} ${tod}${who} — Session live (${state.active_session.total_sets || 0} sets logged)`;
+    } else if (info.status === "pending" || info.status === "expiring") {
+      dg.textContent = `${dayName} ${tod}${who} — 1 workout keeps your ${info.streak}-week streak alive`;
+    } else if (info.status === "active") {
+      dg.textContent = `${dayName} ${tod}${who} — Flame lit! ${info.workouts_this_week || 1} logged this week`;
+    } else {
+      dg.textContent = `${dayName} ${tod}${who} — Light the flame with today's session`;
+    }
+  }
+  if (rc) {
+    const lw = state.dashboard?.last_workout;
+    if (lw) {
+      rc.textContent = `Ronnie: "${fmtShortDur(lw.duration_sec)} & ${fmtNum(lw.total_points)} pts last time — light weight, baby! Ready for round 2?"`;
+      rc.style.display = "inline-flex";
+    } else if (state.active_session) {
+      rc.textContent = `Ronnie: "Yeah buddy! Tap my avatar anytime to log sets hands-free."`;
+      rc.style.display = "inline-flex";
+    } else {
+      rc.textContent = `Ronnie: "Yeah buddy! Hit Start Workout and let's build that streak."`;
+      rc.style.display = "inline-flex";
+    }
+  }
   if ($("streakHero")) $("streakHero").className = `home-hero ${info.status}`;
   $("streakOrb").textContent = info.status === "frozen" ? "❄️" : info.status === "expiring" ? "⏳" : info.status === "active" ? "🔥" : "💤";
   const unit = mode === "weekly" ? (info.streak === 1 ? "week" : "weeks") : (info.streak === 1 ? "day" : "days");
@@ -2361,8 +2393,9 @@ function renderDataView() {
   // Gym Snaps Strip (Front Page)
   const snaps = state.snaps || [];
   $("snapGallery").innerHTML = !snaps.length
-    ? `<div class="small muted" style="padding:8px 2px">No gym snaps yet — tap + Snap to capture today's check-in.</div>`
+    ? `<button type="button" class="snap-viewfinder" id="snapEmptyTrigger"><div class="snap-vf-icon">📷</div><div style="text-align:left"><div style="font-weight:700;font-size:13.5px;color:var(--text)">Capture today's post-workout check-in</div><div class="small muted">Tap here or + Snap to save a photo &amp; shareable streak card</div></div></button>`
     : snaps.map((sn) => `<div class="snap-tile" data-snap="${esc(sn.id)}"><img src="${esc(sn.url)}" alt="${esc(sn.caption || "Snap")}" loading="lazy"/><button type="button" class="snap-mini-btn" style="left:6px;right:auto;color:#ff8e99" data-sndel="${esc(sn.id)}" title="Delete snap">×</button><button type="button" class="snap-mini-btn" data-snshare="${esc(sn.id)}" title="Share snap">↗</button><div class="snap-cap"><div class="mono" style="font-size:9.5px;color:#ffd166">${esc(sn.date)}</div>${esc(sn.caption || "")}</div></div>`).join("");
+  if ($("snapEmptyTrigger")) $("snapEmptyTrigger").onclick = () => $("snapFileInput").click();
   $("snapGallery").querySelectorAll("[data-sndel]").forEach((btn) => {
     btn.onclick = async (e) => {
       e.stopPropagation();

@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Space+Mono:wght@400;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Space+Mono:wght@400;700&display=swap");
 
 :root {
   /* Dark Editorial-Athletic Palette: Obsidian + Forest Teal + Signal Coral + Warm Amber */
@@ -56,6 +56,7 @@
     0 10px 26px -10px rgba(240, 100, 73, 0.55);
 
   --display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+  --num: "Barlow Condensed", "Bricolage Grotesque", system-ui, sans-serif;
   --font: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Space Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -85,7 +86,7 @@ body {
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
 
-/* Calm Ambient Backdrop */
+/* Textured Gym-Floor Ambient Backdrop */
 .gym-bg-layer {
   position: fixed;
   inset: 0;
@@ -93,8 +94,15 @@ body {
   z-index: 0;
   overflow: hidden;
   background:
-    radial-gradient(920px 500px at 86% -8%, rgba(18, 60, 54, 0.32), transparent 62%),
-    radial-gradient(760px 440px at 6% 94%, rgba(240, 100, 73, 0.08), transparent 60%);
+    radial-gradient(880px 480px at 84% -6%, rgba(240, 100, 73, 0.14), transparent 62%),
+    radial-gradient(720px 420px at 10% 92%, rgba(52, 211, 153, 0.08), transparent 60%);
+}
+.gym-bg-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 .gym-bg-svg { position: absolute; opacity: 0.04; stroke: #f5f2eb; fill: none; }
 .gym-bg-svg.top-right { top: 68px; right: -44px; width: 320px; transform: rotate(-14deg); }
@@ -408,12 +416,11 @@ body {
   gap: 8px;
 }
 .card-sub {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--muted);
-  margin-top: 3px;
+  margin-top: 2px;
 }
 
 .stat-tile {
@@ -423,36 +430,57 @@ body {
   padding: 16px;
 }
 .stat-label {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.09em;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
   margin-bottom: 6px;
 }
 .stat-value {
-  font-family: var(--display);
-  font-size: 32px;
+  font-family: var(--num);
+  font-size: 36px;
   font-weight: 800;
-  letter-spacing: -0.03em;
+  letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
-  line-height: 0.98;
+  line-height: 0.96;
   color: var(--text);
 }
 .stat-value.lime { color: var(--coral); }
 .stat-sub { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
 
-/* ==================== EDITORIAL QUOTE BANNER ==================== */
+/* ==================== DYNAMIC DAILY GREETING & RONNIE CALLOUT ==================== */
 .quote-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 15px 20px;
+  padding: 16px 20px;
   margin-bottom: 18px;
   border-radius: 18px;
-  background: var(--amber-card);
-  border: 1px solid rgba(244, 201, 93, 0.2);
+  background: linear-gradient(135deg, rgba(244, 201, 93, 0.1) 0%, rgba(240, 100, 73, 0.07) 100%);
+  border: 1px solid rgba(244, 201, 93, 0.22);
+}
+.daily-greeting {
+  font-family: var(--display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.ronnie-callout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--amber);
+  background: rgba(244, 201, 93, 0.12);
+  border: 1px solid rgba(244, 201, 93, 0.24);
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 6px;
 }
 .quote-body { display: flex; align-items: flex-start; gap: 12px; }
 .quote-pulse {
@@ -463,17 +491,17 @@ body {
   margin-top: 7px;
   flex: 0 0 auto;
 }
-.quote-text { font-size: 14.5px; font-weight: 500; font-style: italic; color: #f6efe0; line-height: 1.45; }
+.quote-text { font-size: 13px; font-weight: 500; font-style: italic; color: rgba(245, 242, 235, 0.84); line-height: 1.42; }
 .quote-author {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--amber);
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  margin-top: 4px;
+  margin-top: 3px;
 }
 
-/* ==================== BOLD FOREST COLOR-BLOCK HERO ==================== */
+/* ==================== HIGH-CONTRAST CHARCOAL & EMBER HERO ==================== */
 .home-hero {
   position: relative;
   overflow: hidden;
@@ -484,14 +512,25 @@ body {
   flex-wrap: wrap;
   padding: 32px 30px;
   margin-bottom: 18px;
-  border-radius: 28px;
+  border-radius: 26px;
   background:
-    radial-gradient(480px 300px at 92% 20%, rgba(255, 255, 255, 0.08), transparent 62%),
-    radial-gradient(380px 260px at 8% 95%, rgba(240, 100, 73, 0.25), transparent 65%),
-    var(--forest);
-  border: 1px solid rgba(111, 211, 181, 0.16);
+    radial-gradient(520px 320px at 88% 18%, rgba(240, 100, 73, 0.22), transparent 64%),
+    radial-gradient(360px 260px at 12% 96%, rgba(111, 211, 181, 0.1), transparent 65%),
+    linear-gradient(145deg, #161a23 0%, #11151d 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   color: var(--text);
   box-shadow: var(--shadow-hero);
+}
+.home-hero::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -40px;
+  width: 140px;
+  height: 5px;
+  background: linear-gradient(90deg, var(--coral), var(--amber));
+  transform: skewX(-24deg);
+  pointer-events: none;
 }
 .home-hero::after {
   content: "";
@@ -501,7 +540,7 @@ body {
   width: 280px;
   height: 280px;
   border-radius: 50%;
-  border: 36px solid rgba(255, 255, 255, 0.04);
+  border: 34px solid rgba(255, 255, 255, 0.03);
   pointer-events: none;
 }
 
@@ -509,13 +548,20 @@ body {
 .streak-orb {
   width: 72px;
   height: 72px;
-  border-radius: 22px;
+  border-radius: 20px;
   display: grid;
   place-items: center;
   font-size: 34px;
-  background: var(--coral);
+  background: linear-gradient(145deg, #ff7052, #dc4c31);
   box-shadow: 0 14px 30px -10px rgba(240, 100, 73, 0.65);
   flex: 0 0 auto;
+}
+.home-hero.active .streak-orb {
+  animation: orbPulse 2.4s ease-in-out infinite;
+}
+@keyframes orbPulse {
+  0%, 100% { box-shadow: 0 14px 30px -10px rgba(240, 100, 73, 0.65); transform: scale(1); }
+  50% { box-shadow: 0 18px 38px -6px rgba(240, 100, 73, 0.9); transform: scale(1.03); }
 }
 .hero-eyebrow {
   font-family: var(--mono);
@@ -526,45 +572,48 @@ body {
   margin-bottom: 4px;
 }
 .streak-num {
-  font-family: var(--display);
-  font-size: clamp(42px, 6vw, 56px);
+  font-family: var(--num);
+  font-size: clamp(46px, 6.5vw, 62px);
   font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 0.92;
+  letter-spacing: 0.01em;
+  line-height: 0.9;
   color: #fff;
+  text-transform: uppercase;
 }
 .home-hero .muted { color: rgba(245, 242, 235, 0.78); }
 .home-hero .badge.flame {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #fff;
+  background: rgba(111, 211, 181, 0.18);
+  border-color: rgba(111, 211, 181, 0.35);
+  color: #6fd3b5;
 }
 .home-hero .icon-btn {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
   color: #fff;
 }
-.home-hero .icon-btn:hover { background: rgba(255, 255, 255, 0.2); }
+.home-hero .icon-btn:hover { background: rgba(255, 255, 255, 0.18); }
 
 .hero-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; position: relative; z-index: 1; }
 .hero-icon-rail { display: flex; align-items: center; gap: 7px; }
 .hero-cta { min-width: 176px; padding: 14px 28px; font-size: 15.5px; border-radius: var(--radius-pill); }
 
 .home-hero .btn-primary {
-  background: #f5f2eb;
-  color: var(--forest);
-  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.4);
+  background: linear-gradient(135deg, #f06449, #ff7959);
+  color: #fff;
+  box-shadow: 0 14px 30px -10px rgba(240, 100, 73, 0.65);
 }
 .home-hero .btn-primary:hover:not(:disabled) {
-  background: #ffffff;
-  color: #0b2924;
-  box-shadow: 0 16px 34px -10px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(135deg, #ff7052, #ff896c);
+  color: #fff;
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 18px 36px -10px rgba(240, 100, 73, 0.8);
 }
 
 /* ==================== CALORIE RING & PILL TOGGLE ==================== */
 .cal-ring-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .cal-ring-wrap { position: relative; width: 116px; height: 116px; flex: 0 0 auto; }
 .cal-ring-wrap svg { transform: rotate(-90deg); width: 116px; height: 116px; }
+#calRingArc { transition: stroke-dashoffset 0.75s var(--ease); }
 .cal-ring-center {
   position: absolute;
   inset: 0;
@@ -574,8 +623,39 @@ body {
   justify-content: center;
   text-align: center;
 }
-.cal-ring-center strong { font-family: var(--display); font-size: 28px; font-weight: 800; line-height: 0.96; color: var(--text); }
+.cal-ring-center strong { font-family: var(--num); font-size: 32px; font-weight: 800; line-height: 0.94; color: var(--text); }
 .cal-ring-center span { font-family: var(--mono); font-size: 9.5px; color: var(--muted); margin-top: 3px; }
+
+/* Viewfinder Empty State for Gym Snaps */
+.snap-viewfinder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1.5px dashed rgba(244, 201, 93, 0.28);
+  background: rgba(255, 255, 255, 0.025);
+  cursor: pointer;
+  width: 100%;
+  transition: border-color 0.2s, background 0.2s, transform 0.16s var(--ease);
+}
+.snap-viewfinder:hover {
+  border-color: rgba(244, 201, 93, 0.55);
+  background: rgba(244, 201, 93, 0.05);
+  transform: translateY(-1px);
+}
+.snap-vf-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(244, 201, 93, 0.14);
+  color: var(--amber);
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  flex: 0 0 auto;
+}
 
 .pill-toggle {
   display: inline-flex;
