@@ -8,7 +8,7 @@
   const STORAGE_KEY = "ironlog_v3_data";
   const IDB_NAME = "ironlog_media_db";
   const IDB_STORE = "blobs";
-  let isStaticMode = null; // null = undetected, true = browser-only, false = Python backend
+  let isStaticMode = true; // Vercel static mode (no Python backend) — avoids /api/state 404 on load
   const objectUrlCache = new Map(); // idb_key -> objectURL
 
   // ---------------------------------------------------------------------------
@@ -393,11 +393,12 @@
     // When "Non-workout steps only" is unchecked, deduct estimated cardio-workout steps (~110 steps/min) so cardio isn't double-counted
     const effectiveSteps = nonWorkoutOnly ? steps : Math.max(0, steps - Math.round(totalCardioMins * 110));
     const stepCal = round2(effectiveSteps * wt * 0.0005), workCal = round2(cardioCal + strengthCal);
-    const rem = round2(Math.max(0, tgt - workCal - stepCal));
+    const totalBurnedRounded = Math.round(workCal + stepCal);
+    const rem = Math.max(0, Math.round(tgt) - totalBurnedRounded);
     const daily_calories = {
       date: tIso, body_weight_kg: wt, target_kcal: tgt, strength_met: met, workout_kcal: workCal, cardio_kcal: round2(cardioCal), strength_kcal_estimate: round2(strengthCal),
-      steps, non_workout_steps_only: act.non_workout_steps_only !== false, step_kcal: stepCal, total_burned_kcal: round2(workCal + stepCal),
-      remaining_kcal: rem, completion_pct: round2(Math.min(100, ((workCal + stepCal) / tgt) * 100)), rest_day: Boolean(act.rest_day),
+      steps, non_workout_steps_only: nonWorkoutOnly, effective_steps: effectiveSteps, step_kcal: stepCal, total_burned_kcal: totalBurnedRounded,
+      remaining_kcal: rem, completion_pct: Math.round(Math.min(100, (totalBurnedRounded / tgt) * 100)), rest_day: Boolean(act.rest_day),
       activity_split: rem > 0 && !act.rest_day ? { brisk_walk_min: round2(rem / (wt * 0.065)), brisk_walk_steps: Math.round(rem / (wt * 0.0005)), incline_treadmill_min: round2(rem / (wt * 0.11)), light_jog_cycling_min: round2(rem / (wt * 0.13)) } : null,
     };
 
@@ -896,10 +897,57 @@
       saveData(d);
       return jsonRes({ ...(await buildState(d)), reply: r.text });
     }
-    if (path === "/api/ai/streak-brief" || path === "/api/ai/session-recap" || path === "/api/ai/analyze-insights" || path === "/api/ai/station-insight" || path === "/api/ai/explain-progression") {
-      const msg = body.message || `Summarize briefly for ${path}: ${JSON.stringify(body)}`;
-      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages: [{ role: "user", content: msg }], max_tokens: 260 } });
-      return jsonRes({ text: r.text, language: body.language || "en-IN", cached: false });
+    if (path === "/api/ai/streak-brief") {
+      const st = await buildState(d);
+      const lang = body.language || d.profile.ai_settings.preferred_language || "en-IN";
+      const cfg = LANGS[lang] || LANGS["en-IN"];
+      const mode = st.streaks.mode || "weekly";
+      const sInfo = st.streaks[mode];
+      const cal = st.daily_calories;
+      const lw = st.dashboard.last_workout;
+      const prompt = `You are Ronnie, IronLog's hyped gym coach ("Yeah buddy!" / "Light weight, baby!"). Give a SHORT (2 sentences max, ~35 words) encouraging spoken streak brief in ${cfg.label} using ONLY these real numbers:\n- Streak: ${sInfo.streak} ${mode === "weekly" ? "weeks" : "days"} (${sInfo.status}), Best: ${sInfo.best}\n- Workouts this week: ${st.dashboard.workouts_this_week}, All-time: ${st.dashboard.total_workouts}\n- Today's burn: ${cal.total_burned_kcal} / ${cal.target_kcal} kcal (${cal.remaining_kcal} left, ${cal.rest_day ? "Rest day" : "Active day"})\n- Last workout: ${lw ? `${lw.date}, ${lw.total_sets} sets, ${lw.total_points} pts` : "None yet"}\nDo NOT mention API endpoints or JSON.`;
+      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages: [{ role: "user", content: prompt }], max_tokens: 180, temperature: 0.4 } });
+      let tts = null;
+      if (body.with_audio && r.text) {
+        try { tts = await callSarvamFn({ action: "tts", text: r.text.slice(0, 480), target_language_code: cfg.tts, speaker: d.profile.ai_settings.preferred_voice || cfg.voice }); } catch (_) {}
+      }
+      return jsonRes({ text: r.text, language: lang, cached: false, tts });
+    }
+    if (path === "/api/ai/session-recap") {
+      const lang = body.language || d.profile.ai_settings.preferred_language || "en-IN";
+      const cfg = LANGS[lang] || LANGS["en-IN"];
+      const rawSess = d.sessions.find((s) => s.id === body.session_id) || d.sessions.filter((s) => !s.is_active).sort((a, b) => b.date.localeCompare(a.date))[0];
+      if (!rawSess) return jsonRes({ error: "Workout session not found." }, 404);
+      const sum = summarizeSession(rawSess);
+      const exList = (sum.entries || []).map((e) => e.mode === "cardio"
+        ? `${e.station_name}: ${e.duration_min} min, ${e.calories} kcal`
+        : `${e.exercise_name || e.station_name}: ${e.sets}x${e.reps} @ ${e.weight} kg (1RM ${e.e1rm} kg)`
+      ).join("; ") || "No exercises";
+      const prompt = `You are Ronnie, IronLog's hyped gym coach ("Yeah buddy!" / "Light weight, baby!"). Give a SHORT (2-3 sentences max) motivating post-workout recap in ${cfg.label} using ONLY these real logged stats:\n- Date: ${sum.date}\n- Duration: ${Math.max(1, Math.round((sum.duration_sec || 0) / 60))} min\n- Sets: ${sum.total_sets}, Volume: ${sum.total_volume} kg, Points: ${sum.total_points} pts\n- Exercises: ${exList}\nHighlight the best lift or effort. Do NOT mention session IDs, audio flags, or API endpoints.`;
+      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages: [{ role: "user", content: prompt }], max_tokens: 220, temperature: 0.4 } });
+      let tts = null;
+      if (body.with_audio && r.text) {
+        try { tts = await callSarvamFn({ action: "tts", text: r.text.slice(0, 480), target_language_code: cfg.tts, speaker: d.profile.ai_settings.preferred_voice || cfg.voice }); } catch (_) {}
+      }
+      return jsonRes({ text: r.text, language: lang, cached: false, tts });
+    }
+    if (path === "/api/ai/analyze-insights" || path === "/api/ai/station-insight" || path === "/api/ai/explain-progression") {
+      const st = await buildState(d);
+      const lang = body.language || d.profile.ai_settings.preferred_language || "en-IN";
+      const cfg = LANGS[lang] || LANGS["en-IN"];
+      let contextTxt = "";
+      if (path === "/api/ai/analyze-insights") {
+        const ov = st.insights.overall;
+        const pbs = (st.insights.station_pbs || []).slice(0, 6).map((p) => `${p.name}: ${p.mode === "cardio" ? `${p.pb.max_duration_min}m` : `1RM ${p.pb.max_e1rm}kg (${p.progression_status})`}`).join("; ");
+        contextTxt = `Total workouts: ${st.dashboard.total_workouts}, Weight moved: ${ov.total_weight_moved} kg, Total points: ${ov.total_points}, Streak: ${st.streaks.weekly.streak}w. PRs: ${pbs || "none"}.`;
+      } else {
+        const stObj = d.stations.find((x) => x.id === body.station_id);
+        const prog = stObj ? computeProgression(stObj, d.sessions) : null;
+        contextTxt = prog ? `Station: ${prog.station_name}, Status: ${prog.status}, Trend: ${prog.trend_pct}%, Suggested next: ${prog.suggested_target}, Reason: ${prog.reason}.` : "No progression data yet.";
+      }
+      const prompt = `You are Ronnie, IronLog's gym coach. Give 2-3 short, practical coaching sentences in ${cfg.label} based on this real data:\n${contextTxt}\nDo NOT mention API paths or JSON.`;
+      const r = await callSarvamFn({ action: "chat", payload: { model: "sarvam-105b-conversations", messages: [{ role: "user", content: prompt }], max_tokens: 220, temperature: 0.4 } });
+      return jsonRes({ text: r.text, language: lang, cached: false });
     }
     if (path === "/api/library/generate") {
       const muscleIds = Object.keys(MUSCLE_GROUPS).join(", ");
@@ -910,14 +958,19 @@
           response_format: { type: "json_object" },
           reasoning_effort: "none",
           temperature: 0.3,
-          max_tokens: 950,
+          max_tokens: 2800,
           messages: [{
             role: "user",
             content: `Create a gym machine tutorial JSON for "${body.name}" (mode: ${body.mode || "strength"}) in ${LANGS[body.language]?.label || "English"}. Valid muscle IDs: ${muscleIds}. Return ONLY JSON with keys: name, category, primary_muscles (array), secondary_muscles (array), seat_setup, starting_position, execution_steps (array), breathing, common_mistakes (array), safety_notes, video_search_query, possible_exercises (array of 3-5 objects with name, primary_muscles, secondary_muscles, tip).`,
           }],
         },
       });
-      const tut = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      let tut;
+      try {
+        tut = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      } catch (e) {
+        return jsonRes({ error: "Generated guide response was incomplete — please try Get Guide again." }, 502);
+      }
       const lang = body.language || "en-IN";
       let item = (d.machine_library || []).find((x) => (body.station_id && x.station_id === body.station_id) || (x.name || "").toLowerCase() === String(body.name || "").toLowerCase());
       if (item) {
@@ -949,14 +1002,19 @@
           response_format: { type: "json_object" },
           reasoning_effort: "none",
           temperature: 0.2,
-          max_tokens: 950,
+          max_tokens: 2800,
           messages: [{
             role: "user",
-            content: `Translate this gym machine tutorial JSON into ${cfg.label}. Keep all JSON keys exact, keep muscle IDs in English snake_case, and keep video_search_query in English.\nSOURCE JSON:\n${JSON.stringify(src)}`,
+            content: `Translate this gym machine tutorial JSON into ${cfg.label}. Keep all JSON keys exact, keep muscle IDs in English snake_case, and keep video_search_query in English. Keep each translated sentence concise so the full JSON fits cleanly.\nSOURCE JSON:\n${JSON.stringify(src)}`,
           }],
         },
       });
-      const tr = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      let tr;
+      try {
+        tr = JSON.parse(String(r.text || "{}").replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      } catch (e) {
+        return jsonRes({ error: `Translation into ${cfg.label} was incomplete — please tap ${cfg.label} again.` }, 502);
+      }
       const merged = {
         ...src,
         ...tr,

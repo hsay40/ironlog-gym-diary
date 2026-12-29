@@ -1865,7 +1865,7 @@ function openLibraryItem(itemId) {
 function renderLibrary() {
   const sel = $("libStationSelect");
   sel.innerHTML = `<option value="">Or type a machine name...</option>` + state.stations.map((s) =>
-    `<option value="${esc(s.id)}">${s.number ? `#${esc(s.number)} ` : ""}${esc(s.name)} (${s.mode})</option>`
+    `<option value="${esc(s.id)}">${s.number ? `#${esc(s.number)} ` : ""}${esc(s.name)} (${s.mode})${s.archived ? " [Archived]" : ""}</option>`
   ).join("");
   const lib = state.machine_library || [];
   $("libCount").textContent = `${lib.length} saved`;
@@ -2339,7 +2339,7 @@ function renderStationStats(data) {
 
 function renderCalcPresets() {
   const strength = state.stations.filter((s) => s.mode === "strength");
-  $("calcPresetStation").innerHTML = `<option value="">Load from station...</option>` + strength.map((s) => `<option value="${esc(s.id)}">${s.number ? `#${esc(s.number)} ` : ""}${esc(s.name)}</option>`).join("");
+  $("calcPresetStation").innerHTML = `<option value="">Load from station...</option>` + strength.map((s) => `<option value="${esc(s.id)}">${s.number ? `#${esc(s.number)} ` : ""}${esc(s.name)}${s.archived ? " [Archived]" : ""}</option>`).join("");
 }
 function updateCalc() {
   const w = Math.max(0, Number($("calcWeight").value) || 0);
